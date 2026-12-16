@@ -442,7 +442,12 @@ impl Store {
         let key = item["slot"].as_str().unwrap_or_default().to_owned();
         let target = folder.join("Adopted.json");
         let mut saved = load(&target, ADOPTED)?;
-        let current = saved.get(&key).map_or(Value::Null, |e| e["id"].clone());
+        let current = match saved.get(&key) {
+            None => Value::Null,
+            Some(e) if valid_adoption(e) => e["id"].clone(),
+            // A damaged record may still be recoverable; never overwrite or drop it.
+            Some(_) => return Ok(json!(false)),
+        };
         let expected = match input.get("expected") {
             Some(e @ (Value::Null | Value::String(_))) => e,
             _ => return Ok(json!(false)),
@@ -902,12 +907,20 @@ fn slot(a: &Value) -> String {
     format!("model:{id}")
 }
 
+/// An adoption record usable by the UI: an object with a non-empty string id
+/// and string name and type. Legacy records without sha256 remain valid.
+fn valid_adoption(e: &Value) -> bool {
+    e.is_object()
+        && e["id"].as_str().is_some_and(|s| !s.is_empty())
+        && e["name"].is_string()
+        && e["type"].is_string()
+}
+
 fn annotate(folder: &Path, items: &mut Vec<Value>) -> Result<()> {
     let saved = load(&folder.join("Adopted.json"), ADOPTED)?;
     for (key, entry) in &saved {
         // Corrupt records stay saved but never become UI rows.
-        let valid = ["id", "name", "type"].iter().all(|f| entry[*f].is_string());
-        if valid && !items.iter().any(|a| a["id"] == entry["id"]) {
+        if valid_adoption(entry) && !items.iter().any(|a| a["id"] == entry["id"]) {
             items.push(json!({
                 "id": entry["id"],
                 "name": entry["name"],
@@ -924,6 +937,7 @@ fn annotate(folder: &Path, items: &mut Vec<Value>) -> Result<()> {
         let adopted = a["slot"]
             .as_str()
             .and_then(|k| saved.get(k))
+            .filter(|e| valid_adoption(e))
             .is_some_and(|e| e["id"] == a["id"]);
         a["adopted"] = json!(adopted);
         if adopted {

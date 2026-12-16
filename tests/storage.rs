@@ -100,6 +100,25 @@ fn first_row(s: &Store, key: &str) -> Value {
     rows.as_array().unwrap()[0].clone()
 }
 
+fn published(base: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    snapshot(base, &mut out);
+    out.retain(|(p, _)| {
+        !p.strip_prefix(base)
+            .unwrap()
+            .components()
+            .any(|c| c.as_os_str() == "cache")
+    });
+    out
+}
+
+fn set_project_id(dir: &Path, id: &str) {
+    let path = dir.join("Project.json");
+    let mut v: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    v["id"] = json!(id);
+    fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+}
+
 #[test]
 fn unicode_project_names_are_normalized() {
     let (_t, s, base) = setup();
@@ -322,6 +341,58 @@ fn corrupt_adoption_records_are_kept_but_hidden() {
     let rows = s.request("library", ROOT, json!({})).unwrap();
     assert_eq!(rows, json!([]));
     assert_eq!(fs::read_to_string(&adopted).unwrap(), text);
+}
+
+#[test]
+fn adoption_refuses_malformed_selected_slot() {
+    let (_t, s, base) = setup();
+    let data = glb("aaaa");
+    let digest = sha(&data);
+    assert!(!rejected(&import(&s, ROOT, "m.glb", "", &data)));
+    let row = first_row(&s, ROOT);
+    let slot = row["slot"].as_str().unwrap().to_owned();
+    let adopted = base.join("Adopted.json");
+    let other = json!({"id": "other.glb", "name": "other.glb", "type": "local"});
+    let corrupt = [
+        Value::Null,
+        json!("bad"),
+        json!(["x"]),
+        json!({"name": "m.glb", "type": "local"}),
+        json!({"id": "", "name": "m.glb", "type": "local"}),
+        json!({"id": row["id"], "name": 5, "type": "local"}),
+        json!({"id": row["id"], "name": "m.glb"}),
+        json!({"id": row["id"], "name": "m.glb", "type": null}),
+    ];
+    for entry in corrupt {
+        let mut saved = serde_json::Map::new();
+        saved.insert(slot.clone(), entry.clone());
+        saved.insert("other".to_owned(), other.clone());
+        let text = serde_json::to_vec(&Value::Object(saved)).unwrap();
+        fs::write(&adopted, &text).unwrap();
+        let rows = s.request("library", ROOT, json!({})).unwrap();
+        let rows = rows.as_array().unwrap();
+        let mine = rows.iter().find(|r| r["id"] == row["id"]).unwrap();
+        assert_eq!(mine["adopted"], json!(false), "{entry}");
+        assert!(
+            rows.iter()
+                .any(|r| r["id"] == "other.glb" && r["missing"] == true),
+            "{entry}"
+        );
+        let requests = [
+            json!({"action": "adopt", "id": row["id"], "expected": null, "fileVersion": row["fileVersion"], "sha256": digest}),
+            json!({"action": "adopt", "id": row["id"], "expected": row["id"], "fileVersion": row["fileVersion"], "sha256": digest}),
+            json!({"action": "remove", "id": row["id"], "expected": row["id"]}),
+            json!({"action": "remove", "id": row["id"], "expected": null}),
+        ];
+        for input in requests {
+            assert_eq!(
+                s.request("adopt", ROOT, input.clone()).unwrap(),
+                json!(false),
+                "{entry} {input}"
+            );
+            assert_eq!(fs::read(&adopted).unwrap(), text, "{entry} {input}");
+        }
+    }
 }
 
 #[test]
@@ -555,6 +626,63 @@ fn named_project_association_and_detach() {
         .join("index.json");
     let mapping: Value = serde_json::from_slice(&fs::read(index).unwrap()).unwrap();
     assert!(mapping.get(&model).is_none(), "{mapping}");
+}
+
+#[test]
+fn attachment_publication_fails_when_model_disappears() {
+    let (_t, s, base) = setup();
+    let id = create(&s, "衣装").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!rejected(&import(&s, &id, "m.glb", "", &glb("aaaa"))));
+    let model = first_row(&s, &id)["id"].as_str().unwrap().to_owned();
+    assert!(!rejected(&import(&s, &id, "old.png", &model, &png_bytes())));
+    let project = base.join("Projects").join("衣装");
+    let data = png_bytes();
+    let staged = s.stage(&id, "new.png", &model, data.len() as u64).unwrap();
+    staged.fill(&mut &data[..]).unwrap();
+    for name in names(&project.join("Models")) {
+        fs::remove_file(project.join("Models").join(name)).unwrap();
+    }
+    let before = published(&base);
+    assert!(rejected(&s.finish(staged)));
+    assert_eq!(published(&base), before);
+    for dir in [base.clone(), project] {
+        let refs = names(&dir.join("References"));
+        assert!(!refs.iter().any(|n| n.starts_with("new")), "{refs:?}");
+    }
+}
+
+#[test]
+fn attachment_publication_fails_when_project_identity_changes() {
+    let (_t, s, base) = setup();
+    let a = create(&s, "衣装").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b = create(&s, "小物").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for key in [&a, &b] {
+        assert!(!rejected(&import(&s, key, "m.glb", "", &glb("aaaa"))));
+    }
+    let model = first_row(&s, &a)["id"].as_str().unwrap().to_owned();
+    assert!(!rejected(&import(&s, &a, "old.png", &model, &png_bytes())));
+    let data = png_bytes();
+    let staged = s.stage(&a, "new.png", &model, data.len() as u64).unwrap();
+    staged.fill(&mut &data[..]).unwrap();
+    let projects = base.join("Projects");
+    set_project_id(&projects.join("衣装"), &b);
+    set_project_id(&projects.join("小物"), &a);
+    let before = published(&base);
+    assert!(rejected(&s.finish(staged)));
+    assert_eq!(published(&base), before);
+    for dir in [base.clone(), projects.join("衣装"), projects.join("小物")] {
+        let refs = names(&dir.join("References"));
+        assert!(!refs.iter().any(|n| n.starts_with("new")), "{refs:?}");
+    }
 }
 
 #[test]
