@@ -557,6 +557,8 @@ async function checkBrowser(base,dataDir){
   const savedRel=path.relative(fs.realpathSync.native(dataDir),fs.realpathSync.native(savedFile))
   assert(savedRel&&!savedRel.startsWith('..')&&!path.isAbsolute(savedRel)&&savedRel.endsWith('.png'),'review under data dir '+saved)
   const savedHash=digest(fs.readFileSync(savedFile))
+  const firstId=await p.inputValue('#noteList')
+  assert(firstId,'first review selected in history')
   const dims=()=>p.locator('#notePhoto').evaluate(i=>[i.naturalWidth,i.naturalHeight])
   const clipStub=()=>p.evaluate(()=>{
    const calls=[],ok=new Set(['image/png','text/plain'])
@@ -580,10 +582,10 @@ async function checkBrowser(base,dataDir){
      if(b){
       const bm=await createImageBitmap(b),w=bm.width,hh=bm.height,c=new OffscreenCanvas(w,hh).getContext('2d')
       c.drawImage(bm,0,0);bm.close()
-      const d=c.getImageData(0,0,w,hh).data,top=Math.min(h,hh)*w*4,base=top<d.length?top:0
-      let red=0,foot=0
-      for(let i=0;i<d.length;i+=4){if(i<top){if(d[i]>170&&d[i+1]<90&&d[i+2]<90&&d[i+3]>200)red++}else if(Math.abs(d[i]-d[base])+Math.abs(d[i+1]-d[base+1])+Math.abs(d[i+2]-d[base+2])>60)foot++}
-      Object.assign(r,{w,h:hh,red,foot})
+      const d=c.getImageData(0,0,w,hh).data,top=Math.min(h,hh)*w*4
+      let red=0,ink=0
+      for(let i=0;i<d.length;i+=4){if(d[i+3]<=200)continue;if(i<top){if(d[i]>170&&d[i+1]<90&&d[i+2]<90)red++}else if(d[i]<100&&d[i+1]<100&&d[i+2]<100)ink++}
+      Object.assign(r,{w,h:hh,red,ink})
      }
      out.push(r)
     }
@@ -597,9 +599,10 @@ async function checkBrowser(base,dataDir){
    const all=await copied('#copyNote',oh)
    assert.equal(all.length,1,'single ClipboardItem')
    const [c]=all
-   assert.deepEqual(c.types,['image/png','text/plain'],'combined types')
-   assert(c.text===memo&&c.text!==saved,'combined memo text')
-   assert(c.w>=ow&&c.h>oh&&c.red>0&&c.foot>0,'combined image keeps red stroke and adds memo below')
+   assert.deepEqual(c.types,['image/png'],'combined is image/png only')
+   assert(c.text===undefined,'combined has no text item')
+   assert(c.w>=ow&&c.h>oh&&c.red>0,'combined image keeps red stroke and adds memo below')
+   assert(c.ink>0,'memo caption has dark text pixels below original image '+JSON.stringify({ink:c.ink,h:c.h,oh}))
    await p.waitForFunction(()=>document.querySelector('#copyStatus')?.textContent.trim())
    const [r]=await copied('#copyNoteImage',oh)
    assert(r.types.join()==='image/png'&&r.w===ow&&r.h===oh&&r.red>0,'image only at original size')
@@ -613,21 +616,24 @@ async function checkBrowser(base,dataDir){
    await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin})
    try{
     await p.evaluate(t=>navigator.clipboard.writeText(t),'astra-sentinel-'+tag)
+    assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),'astra-sentinel-'+tag,'real clipboard sentinel set')
     await p.click('#copyNote')
-    const got=await p.evaluate(async memo=>{
+    const got=await p.evaluate(async()=>{
      const end=performance.now()+10000
      for(;;){
       try{for(const it of await navigator.clipboard.read()){
-       if(!it.types.includes('image/png')||!it.types.includes('text/plain'))continue
-       const text=(await (await it.getType('text/plain')).text()).replace(/\r\n?/g,'\n').replace(/\n+$/,'')
-       if(text!==memo)continue
-       const bm=await createImageBitmap(await it.getType('image/png')),r={w:bm.width,h:bm.height};bm.close();return r
+       if(!it.types.includes('image/png'))continue
+       const b=await it.getType('image/png'),sig=[...new Uint8Array(await b.slice(0,8).arrayBuffer())]
+       const bm=await createImageBitmap(b),r={types:[...it.types],sig,w:bm.width,h:bm.height};bm.close();return r
       }}catch{}
       if(performance.now()>end)return null
       await new Promise(r=>requestAnimationFrame(r))
      }
-    },memo)
-    assert(got&&got.w>=ow&&got.h>oh,'real clipboard image and memo')
+    })
+    assert(got,'real clipboard image after sentinel')
+    assert.deepEqual(got.sig,[137,80,78,71,13,10,26,10],'real clipboard true PNG')
+    assert(!got.types.includes('text/plain'),'real clipboard combined has no text '+got.types.join())
+    assert(got.w>=ow&&got.h>oh,'real clipboard memo image size')
     await p.evaluate(()=>{
      const img=document.querySelector('#notePhoto'),host=img.closest('dialog')||img.parentElement,el=document.createElement('div')
      el.id='astraSmokePaste';el.contentEditable='true';el.style.cssText='position:fixed;left:0;top:0;width:40px;height:20px'
@@ -638,9 +644,21 @@ async function checkBrowser(base,dataDir){
     try{
      await p.keyboard.press(process.platform==='darwin'?'Meta+KeyV':'Control+KeyV')
      const pasted=await p.evaluate(()=>window.astraSmokePasted)
-     if(pasted)assert(pasted.files>0||pasted.text.replace(/\r\n?/g,'\n').replace(/\n+$/,'')===memo,'keyboard paste content')
+     if(pasted)assert(pasted.files>0,'keyboard paste image')
      else log('keyboard paste not observed')
     }finally{await p.evaluate(()=>{document.getElementById('astraSmokePaste')?.remove();delete window.astraSmokePasted})}
+    await p.evaluate(t=>navigator.clipboard.writeText(t),'astra-sentinel-text-'+tag)
+    await p.click('#copyNoteText')
+    const realText=await p.evaluate(async memo=>{
+     const end=performance.now()+10000
+     let last=null
+     for(;;){
+      try{last=(await navigator.clipboard.readText()).replace(/\r\n?/g,'\n').replace(/\n+$/,'');if(last===memo)return last}catch{}
+      if(performance.now()>end)return last
+      await new Promise(r=>setTimeout(r,50))
+     }
+    },memo)
+    assert.equal(realText,memo,'real clipboard memo text')
     log('real clipboard ok')
    }finally{await ctx.clearPermissions()}
   }
@@ -663,6 +681,22 @@ async function checkBrowser(base,dataDir){
   try{
    const all=await copied('#copyNote',nh)
    assert(all.length===1&&all[0].types.join()==='image/png'&&all[0].w===nw&&all[0].h===nh,'no memo copies original image only')
+  }finally{await clipUnstub()}
+  await p.selectOption('#noteList',firstId)
+  await p.waitForFunction(s=>document.querySelector('#savedPath')?.textContent.trim()===s,saved)
+  await p.waitForSelector('#notePhoto:visible')
+  await p.waitForSelector('#copyNote:enabled')
+  await p.waitForSelector('#copyNoteImage:visible')
+  await p.waitForSelector('#copyNoteText:visible')
+  assert.equal((await p.textContent('#copyNote span')).trim(),'メモ入り画像をコピー','memo label restored')
+  const [rw,rh]=await dims()
+  assert(rw===ow&&rh===oh,'restored first review image size')
+  await clipStub()
+  try{
+   const [c]=await copied('#copyNote',rh)
+   assert(c.types.join()==='image/png'&&c.w>=rw&&c.h>rh&&c.red>0&&c.ink>0,'restored memo image has footer '+JSON.stringify({ink:c.ink,h:c.h,rh}))
+   const [t]=await copied('#copyNoteText',rh)
+   assert(t.types.join()==='text/plain'&&t.text===memo,'restored memo exact')
   }finally{await clipUnstub()}
   await p.click('#closeHistory')
   await p.click('#repairMode')
