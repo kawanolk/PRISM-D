@@ -16,11 +16,27 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 const MAX_IMPORT: u64 = 1 << 30;
 const WORKERS: usize = 8;
 const GRACE: Duration = Duration::from_secs(10);
+// The sha256 source is the Base64 SHA-256 of the single inline importmap text in
+// index.html. Update it whenever that importmap changes; tests/smoke.cjs
+// recomputes it from the served HTML.
+const CSP: &str = concat!(
+    "default-src 'none'; ",
+    "script-src 'self' 'sha256-Ar1XcaSDZhGpWRo8pPhhJ5uS97Bw32zSk5BeRXOL6N4=' 'wasm-unsafe-eval'; ",
+    "style-src 'self' 'unsafe-inline'; ",
+    "img-src 'self' blob: data:; ",
+    "connect-src 'self' blob: data:; ",
+    "worker-src 'self' blob:; ",
+    "font-src 'self'; ",
+    "frame-ancestors 'none'; ",
+    "base-uri 'none'; ",
+    "object-src 'none'; ",
+    "form-action 'self'"
+);
 const SECURITY: [(&str, &str); 6] = [
     ("Cache-Control", "no-store"),
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
-    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    ("Content-Security-Policy", CSP),
     ("Referrer-Policy", "no-referrer"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
 ];

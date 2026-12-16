@@ -18,7 +18,9 @@ const META=/<meta name="astra-runtime" content="rust">/
 const DETACH={route:'/workspace',body:id=>({action:'detach',model:id})}
 const REVIEW={route:'/review'}
 const WASM='/node_modules/three/examples/jsm/libs/draco/draco_decoder.wasm'
-const SECURITY=[['cache-control','no-store'],['x-content-type-options','nosniff'],['x-frame-options','DENY'],['content-security-policy',"frame-ancestors 'none'"],['referrer-policy','no-referrer'],['cross-origin-resource-policy','same-origin']]
+const IMPORTMAP_SHA256='Ar1XcaSDZhGpWRo8pPhhJ5uS97Bw32zSk5BeRXOL6N4='
+const CSP=["default-src 'none'",`script-src 'self' 'sha256-${IMPORTMAP_SHA256}' 'wasm-unsafe-eval'`,"style-src 'self' 'unsafe-inline'","img-src 'self' blob: data:","connect-src 'self' blob: data:","worker-src 'self' blob:","font-src 'self'","frame-ancestors 'none'","base-uri 'none'","object-src 'none'","form-action 'self'"].join('; ')
+const SECURITY=[['cache-control','no-store'],['x-content-type-options','nosniff'],['x-frame-options','DENY'],['content-security-policy',CSP],['referrer-policy','no-referrer'],['cross-origin-resource-policy','same-origin']]
 const nfc=s=>String(s).normalize('NFC')
 const WAIT=30000
 const PNG_SIG=Buffer.from([137,80,78,71,13,10,26,10])
@@ -151,6 +153,15 @@ async function checkClient(c,base){
  const html=await index.text()
  assert.match(html,META,'meta marker')
  for(const [k,v] of SECURITY)assert.equal(index.headers.get(k),v,'header '+k)
+ const inline=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].filter(m=>!/\bsrc\s*=/i.test(m[1]))
+ assert.equal(inline.length,1,'single inline script')
+ assert.match(inline[0][1],/\btype\s*=\s*["']importmap["']/i,'inline script is importmap')
+ assert.equal(createHash('sha256').update(inline[0][2],'utf8').digest('base64'),IMPORTMAP_SHA256,'importmap hash')
+ const directives=new Map(index.headers.get('content-security-policy').split(';').map(d=>d.trim().split(/\s+/)).map(([n,...v])=>[n,v]))
+ const scriptSrc=directives.get('script-src')||[]
+ assert(scriptSrc.includes(`'sha256-${IMPORTMAP_SHA256}'`),'script-src importmap hash')
+ assert(!scriptSrc.includes("'unsafe-eval'")&&!scriptSrc.includes("'unsafe-inline'"),'script-src strict')
+ assert.deepEqual(directives.get('default-src'),["'none'"],'default-src none')
  assert.doesNotMatch(html,/\b(?:src|href)\s*=\s*["']\s*(?:https?:)?\/\//i,'remote asset in index')
  const appRef=/\bsrc\s*=\s*["']([^"']*app\.js)["']/.exec(html)
  assert(appRef,'index loads app.js')
@@ -458,6 +469,9 @@ async function checkBrowser(base,dataDir){
   const screens=process.env.ASTRA_TEST_SCREENS
   const shot=async n=>{if(!screens)return;fs.mkdirSync(screens,{recursive:true});await p.screenshot({path:path.join(screens,n)})}
   p.on('pageerror',e=>errors.push(String(e)))
+  const csp=[]
+  await p.exposeFunction('astraSmokeCsp',d=>{csp.push(String(d))})
+  await p.addInitScript(()=>{addEventListener('securitypolicyviolation',e=>{try{window.astraSmokeCsp(e.effectiveDirective||e.violatedDirective)}catch{}},true)})
   await p.route('**/*',route=>{
    const u=new URL(route.request().url())
    if(u.protocol.startsWith('http')&&u.origin!==origin){remote.push(u.href);return route.abort()}
@@ -581,6 +595,7 @@ async function checkBrowser(base,dataDir){
    log('real '+label+' ok')
   }
   assert.deepEqual(errors,[],'page errors')
+  assert.deepEqual(csp,[],'csp violations')
   assert.deepEqual(remote,[],'remote requests')
  }finally{await browser.close()}
 }
