@@ -170,7 +170,12 @@ export function setupReview({$,panels,title,toast,request}){
   <div class="reviewBottom" id="savedInfo" hidden>
    <div><p id="savedComment"></p><code id="savedPath"></code></div>
    <span id="copyStatus" role="status"></span>
-   <button id="copyNotePath" class="reviewPrimary"><i data-lucide="copy"></i>パスをコピー</button>
+   <div class="copyTools" role="group" aria-label="コピー">
+    <button id="copyNote" class="reviewPrimary" disabled><i data-lucide="copy"></i><span>画像とメモをコピー</span></button>
+    <button id="copyNoteImage" disabled aria-label="画像のみコピー（メモなし）" title="保存した画像だけをコピー（メモは入りません）">画像のみ</button>
+    <button id="copyNoteText" aria-label="メモのみコピー（編集できる文字）" title="メモを編集できる文字としてコピー">メモのみ</button>
+    <button id="copyNotePath" title="保存先のパスをコピー"><i data-lucide="copy"></i>パスをコピー</button>
+   </div>
   </div>
  </dialog>`)
  const editor=$('#reviewEditor'),canvas=$('#ink'),ctx=canvas.getContext('2d'),comment=$('#inkComment')
@@ -275,21 +280,97 @@ export function setupReview({$,panels,title,toast,request}){
  }
 
  const history=$('#reviewHistory'),list=$('#noteList'),image=$('#notePhoto'),message=$('#emptyHistory')
- let rows=[]
+ const copyAll=$('#copyNote'),copyImage=$('#copyNoteImage'),copyText=$('#copyNoteText'),copyStatus=$('#copyStatus')
+ let rows=[],memo='',ready=false,load=0,run=0
+ const say=(n,text)=>{if(n===run)copyStatus.textContent=text}
+ function stale(){load++;run++;ready=false;copyAll.disabled=copyImage.disabled=true;copyStatus.textContent=''}
+ const font='system-ui,"Yu Gothic UI","Hiragino Sans","Noto Sans CJK JP","Segoe UI Emoji","Apple Color Emoji",sans-serif'
+ const graphemes=t=>globalThis.Intl?.Segmenter?Array.from(new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(t),s=>s.segment):Array.from(t)
+ function wrap(g,text,max){
+  const out=[]
+  for(const para of text.split(/\r\n|\r|\n/)){
+   let line=''
+   for(const ch of graphemes(para.replace(/\t/g,'    '))){
+    if(line&&g.measureText(line+ch).width>max){out.push(line);line=''}
+    line+=ch
+   }
+   out.push(line)
+  }
+  return out
+ }
+ // Clipboard-only PNG: the saved image at its own size, optionally with the
+ // memo in a footer below it. The stored file is never changed.
+ function plate(caption){
+  const w=image.naturalWidth,h=image.naturalHeight,c=document.createElement('canvas'),g=c.getContext('2d')
+  const base=Math.max(16,Math.min(40,Math.round(w/44)))
+  let lines=[],size=base,pad=0,lead=0,foot=0
+  if(caption)for(size of [base,Math.max(14,Math.round(base*.65))]){
+   pad=Math.round(size*.9);lead=Math.round(size*1.45)
+   g.font=size+'px '+font
+   lines=wrap(g,memo,w-pad*2)
+   foot=pad*2+lines.length*lead
+   if(h+foot<=16000&&w*(h+foot)<=16e6)break
+  }
+  if(h+foot>16000||w*(h+foot)>16e6)throw Error('too large')
+  c.width=w;c.height=h+foot
+  if(foot){
+   g.fillStyle='#fbfbfd';g.fillRect(0,h,w,foot)
+   g.fillStyle='#ee1635';g.fillRect(0,h,w,Math.max(2,Math.round(size/8)))
+   g.font=size+'px '+font;g.fillStyle='#1b1f2c';g.textBaseline='top'
+   lines.forEach((t,i)=>g.fillText(t,pad,h+pad+i*lead+(lead-size)/2))
+  }
+  g.drawImage(image,0,0,w,h)
+  return new Promise((ok,ng)=>c.toBlob(b=>b?ok(b):ng(Error('encode')),'image/png'))
+ }
+ // Must stay synchronous up to clipboard.write so the click's user activation
+ // is kept (WebKit); the PNG is passed as a Promise<Blob>.
+ function clip(caption,done){
+  const n=++run
+  if(!ready)return
+  const manual=memo?'画像を右クリックしてコピーし、メモは選択するか「メモのみ」でコピーしてください':'画像を右クリックしてコピーしてください'
+  if(!navigator.clipboard?.write||!window.ClipboardItem)return say(n,'この環境では画像をコピーできません。'+manual)
+  let png
+  try{png=plate(caption)}
+  catch{return say(n,'メモが長すぎて画像に入りきりません。「画像のみ」と「メモのみ」で別々にコピーしてください')}
+  png.catch(()=>{})
+  try{
+   const item={'image/png':png}
+   if(caption)item['text/plain']=new Blob([memo],{type:'text/plain'})
+   say(n,'コピー中…')
+   navigator.clipboard.write([new ClipboardItem(item)]).then(()=>say(n,done),()=>say(n,'コピーできませんでした。'+manual))
+  }catch{say(n,'コピーできませんでした。'+manual)}
+ }
+ copyAll.onclick=()=>memo
+  ?clip(true,'メモ入りの画像とメモの文字をコピーしました。画像だけが貼られて文字を編集したいときは「メモのみ」を使ってください')
+  :clip(false,'画像をコピーしました')
+ copyImage.onclick=()=>clip(false,'画像のみコピーしました（メモは入っていません）')
+ copyText.onclick=()=>{
+  const n=++run
+  if(!navigator.clipboard?.writeText)return say(n,'メモを選択してコピーしてください')
+  navigator.clipboard.writeText(memo).then(()=>say(n,'メモをコピーしました。編集できる文字として貼り付けられます'),()=>say(n,'メモを選択してコピーしてください'))
+ }
  function showSaved(){
+  stale()
   const row=rows[list.selectedIndex]
   message.hidden=!!row
   image.hidden=$('#savedInfo').hidden=!row
   if(!row)return
+  memo=row.comment||''
+  copyAll.querySelector('span').textContent=memo?'画像とメモをコピー':'画像をコピー'
+  copyAll.title=memo?'メモを下に入れた画像と、メモの文字を一緒にコピー':'保存した画像をコピー'
+  copyImage.hidden=copyText.hidden=!memo
+  const n=load
   image.src=row.path.split('/').map(encodeURIComponent).join('/')
+  image.decode().then(()=>{if(n===load&&image.naturalWidth){ready=true;copyAll.disabled=copyImage.disabled=false}})
+   .catch(()=>{if(n===load)copyStatus.textContent=memo?'画像を読み込めませんでした。メモは「メモのみ」でコピーできます':'画像を読み込めませんでした'})
   $('#savedComment').textContent=row.comment
   $('#savedPath').textContent=rust?(basePath?localPath(row.path):row.path):'AstraViewer/'+row.path
-  $('#copyStatus').textContent=''
  }
  list.onchange=showSaved
  async function openHistory(saved){
   message.textContent='読み込み中…';message.hidden=false
   list.replaceChildren();image.hidden=$('#savedInfo').hidden=true
+  stale()
   history.showModal()
   try{
    const result=await request({action:'list'})
@@ -308,10 +389,11 @@ export function setupReview({$,panels,title,toast,request}){
  }
  $('#noteHistory').onclick=()=>openHistory()
  $('#closeHistory').onclick=()=>history.close()
- history.onclose=()=>image.removeAttribute('src')
+ history.onclose=()=>{stale();image.removeAttribute('src')}
  $('#copyNotePath').onclick=async()=>{
-  try{await navigator.clipboard.writeText($('#savedPath').textContent);$('#copyStatus').textContent='コピーしました'}
-  catch{$('#copyStatus').textContent='パスを選択してコピーしてください'}
+  const n=++run
+  try{await navigator.clipboard.writeText($('#savedPath').textContent);say(n,'パスをコピーしました')}
+  catch{say(n,'パスを選択してコピーしてください')}
  }
  save.onclick=async()=>{
   if(saving||current||save.disabled)return

@@ -42,8 +42,13 @@
 .reviewPrimary{background:#7660d5;color:#fff;padding:11px 16px}
 .reviewPrimary:hover:enabled{background:#8b77e5}
 #savedInfo>div{min-width:0;flex:1;overflow-wrap:anywhere}
-#savedComment{margin:0 0 4px;color:#f0f3fa;white-space:pre-wrap;max-height:14dvh;overflow-y:auto}
+#savedComment{margin:0 0 4px;color:#f0f3fa;white-space:pre-wrap;max-height:14dvh;overflow-y:auto;user-select:text}
 #savedPath{color:#8ae4d3;font-size:12px;user-select:all}
+.copyTools{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;flex:0 1 auto;min-width:0;max-width:100%}
+.copyTools button{display:inline-flex;align-items:center;gap:5px;padding:7px 10px;font-size:12px;white-space:nowrap}
+.copyTools .reviewPrimary{padding:9px 14px}
+.copyTools button[hidden]{display:none}
+.copyTools button:disabled{opacity:.5;cursor:default}
 #loseInk{background:#a93951}
 #keepInk{background:#393f53}
 @media(max-width:1080px){
@@ -84,4 +89,5 @@
  #reviewEditor .reviewTools label{font-size:0;gap:0}
  #inkWidth{width:50px}
  #savedInfo>div{flex-basis:100%}
+ .copyTools{flex-basis:100%;justify-content:center}
 }

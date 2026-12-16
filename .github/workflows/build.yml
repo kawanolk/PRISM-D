@@ -69,6 +69,8 @@ jobs:
 
       - name: Browser smoke test (software WebGL)
         if: runner.os == 'macOS'
+        env:
+          ASTRA_TEST_CLIPBOARD: '1'
         run: node tests/smoke.cjs "${{ matrix.exe }}" --browser
 
       - name: Package macOS app
