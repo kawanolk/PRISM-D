@@ -1559,7 +1559,7 @@ $('#save').onclick=async()=>{
  if(digests.some(d=>typeof d!=='string'||!/^[0-9a-f]{64}$/.test(d)))return toast('モデルの内容を確認できませんでした。読み込み直してから保存してください')
  if(picked.some(x=>x.p.token!==x.token||x.p.a?.id!==x.a.id||x.p.a.fileVersion!==x.a.fileVersion))return toast('表示中のモデルが変わりました。もう一度保存してください')
  const ok=await api('selection',picked.map((x,i)=>({id:x.a.id,fileVersion:x.a.fileVersion,sha256:digests[i]})))
- if(ok===true)toast('A・B を Selection.json に保存しました。チャットでAstraに依頼できます。')
+ if(ok===true)toast('A・B を Selection.json に保存しました。')
  else{
   await library().catch(()=>0)
   toast('ファイルが更新されたか内容を確認できないため保存できませんでした。最新のモデルを読み込んでから保存してください')
@@ -1588,8 +1588,8 @@ $('#exit').onclick=async()=>{
  if(transferring||selectionSaving||savingAdoption||busy||$('#sync').disabled)return toast('保存・取り込み・同期・再生成の処理中です。完了してから終了してください')
  const b=$('#exit')
  b.disabled=true
- try{await api('exit')}catch{b.disabled=false;return toast('終了できませんでした。このタブを閉じて Astra を終了してください')}
- document.body.innerHTML='<h3>Astra を終了しました。タブを閉じてください。</h3>';window.close()
+ try{await api('exit')}catch{b.disabled=false;return toast('終了できませんでした。このタブを閉じて PRISM-D を終了してください')}
+ document.body.innerHTML='<h3>PRISM-D を終了しました。タブを閉じてください。</h3>';window.close()
 }
 const startProject=setupProjects({
  $,toast,

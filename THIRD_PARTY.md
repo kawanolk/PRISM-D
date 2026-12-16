@@ -1,6 +1,6 @@
-# Astra で使用しているライブラリ
+# PRISM-D で使用しているライブラリ
 
-配布物には、次のライブラリのコードと利用条件が含まれます。Mac 版では `Astra.app/Contents/Resources` に、Windows 版では実行ファイルと同じフォルダにこの文書と `licenses` があります。
+配布物には、次のライブラリのコードと利用条件が含まれます。Mac 版では `PRISM-D.app/Contents/Resources` に、Windows 版では実行ファイルと同じフォルダにこの文書と `licenses` があります。
 
 | 用途 | ライブラリ | ライセンスと著作権表示 |
 | --- | --- | --- |
@@ -15,4 +15,4 @@
 
 Rust の依存クレート一覧は `Cargo.lock` に対応しています。対象 OS によってリンクされるクレートは異なります。標準ライブラリの表示は、ビルドに使用した Rust 1.100.1 に付属する著作権情報をテキストとして収録しています。
 
-ブラウザの動作試験で使用する [Playwright](https://github.com/microsoft/playwright) と、ビルド用の Node.js・Python・Rust コンパイラは、Astra の実行ファイルに同梱されません。
+ブラウザの動作試験で使用する [Playwright](https://github.com/microsoft/playwright) と、ビルド用の Node.js・Python・Rust コンパイラは、PRISM-D の実行ファイルに同梱されません。

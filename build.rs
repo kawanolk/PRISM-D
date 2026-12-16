@@ -53,12 +53,12 @@ fn main() {
     }
     if !missing.is_empty() {
         let hint = if missing.iter().any(|a| a.starts_with("node_modules/")) {
-            "\nRun `npm ci --ignore-scripts` in AstraViewer/ to install the client libraries, then build again."
+            "\nRun `npm ci --ignore-scripts` in the repository root to install the client libraries, then build again."
         } else {
             ""
         };
         panic!(
-            "Astra viewer assets are missing:\n  {}{}",
+            "PRISM-D viewer assets are missing:\n  {}{}",
             missing.join("\n  "),
             hint
         );

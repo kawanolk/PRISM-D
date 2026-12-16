@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ja</string>
 	<key>CFBundleDisplayName</key>
-	<string>Astra</string>
+	<string>PRISM-D</string>
 	<key>CFBundleExecutable</key>
-	<string>Astra</string>
+	<string>PRISM-D</string>
 	<key>CFBundleIconFile</key>
-	<string>Astra.icns</string>
+	<string>PRISM-D.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.astra.viewer</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Astra</string>
+	<string>PRISM-D</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -31,6 +31,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 Astra contributors. Third-party notices are in Contents/Resources/THIRD_PARTY.md.</string>
+	<string>Copyright © 2026 PRISM-D contributors. Third-party notices are in Contents/Resources/THIRD_PARTY.md.</string>
 </dict>
 </plist>

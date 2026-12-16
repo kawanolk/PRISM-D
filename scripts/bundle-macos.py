@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble, ad hoc sign, zip and validate Astra.app from a universal binary.
+"""Assemble, ad hoc sign, zip and validate PRISM-D.app from a universal binary.
 
 Packaging-time helper only; the app itself does not need Python.
 Uses the Python 3 standard library only (no pip packages).
@@ -8,8 +8,8 @@ Uses the Python 3 standard library only (no pip packages).
 
 --binary must be an existing fat (universal) Mach-O executable containing
 exactly an arm64 and an x86_64 slice.
---out is an output directory (created if needed). Existing Astra.app or
-Astra-macos.zip entries (including symlinks) are never overwritten or
+--out is an output directory (created if needed). Existing PRISM-D.app or
+PRISM-D-macos.zip entries (including symlinks) are never overwritten or
 deleted; a new numbered subdirectory is used instead.
 
 On macOS the bundle is ad hoc signed with codesign, verified with
@@ -35,10 +35,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 IS_DARWIN = sys.platform == "darwin"
 
-APP_NAME = "Astra.app"
-ZIP_NAME = "Astra-macos.zip"
-EXECUTABLE = "Astra"
-ICON_NAME = "Astra.icns"
+APP_NAME = "PRISM-D.app"
+ZIP_NAME = "PRISM-D-macos.zip"
+EXECUTABLE = "PRISM-D"
+ICON_NAME = "PRISM-D.icns"
 EXEC_REL = "Contents/MacOS/" + EXECUTABLE
 SIGNATURE_REL = "Contents/_CodeSignature/CodeResources"
 
@@ -565,7 +565,7 @@ def package(args):
         "Contents/PkgInfo": b"APPL????",
         "Contents/Resources/THIRD_PARTY.md": regular_file(ROOT / "THIRD_PARTY.md").read_bytes(),
         "Contents/Resources/" + ICON_NAME: make_icns(
-            extract_icon_png(ROOT / "packaging" / "Astra.ico")
+            extract_icon_png(ROOT / "packaging" / "PRISM-D.ico")
         ),
     }
     for name, data in collect_licenses():
@@ -573,7 +573,7 @@ def package(args):
 
     out = prepare_out(args.out)
 
-    with tempfile.TemporaryDirectory(prefix="astra-bundle-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="prism-d-bundle-") as tmp:
         stage = Path(tmp)
         app = stage / APP_NAME
         assemble(app, binary_data, fixed)
@@ -604,7 +604,7 @@ def package(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Assemble, ad hoc sign and zip Astra.app from a universal binary."
+        description="Assemble, ad hoc sign and zip PRISM-D.app from a universal binary."
     )
     parser.add_argument("--binary", required=True, help="universal (arm64 + x86_64) Mach-O")
     parser.add_argument("--out", required=True, help="output directory")

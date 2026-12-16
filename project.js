@@ -128,7 +128,7 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
    if(!project||root!==info.path)basePath=root
   }
   $('#switchWork').title=info.path+'　作業フォルダを切り替え'
-  document.title=info.name+' · Astra'
+  document.title=info.name+' · PRISM-D'
  }
  async function showFolders(message=''){
   if(!unavailable&&!allowed())return

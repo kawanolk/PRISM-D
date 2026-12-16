@@ -1,12 +1,12 @@
 [package]
-name = "astra-viewer"
+name = "prism-d"
 version = "0.1.0"
 edition = "2021"
 publish = false
 autobins = false
 
 [[bin]]
-name = "astra"
+name = "prism-d"
 path = "src/main.rs"
 
 [dependencies]

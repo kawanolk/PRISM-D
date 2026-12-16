@@ -46,7 +46,7 @@ export function versionFilter({$,change}){
  }
  const takes={
   tripo:{key:'source',label:'Tripo 原本',hint:'四面図から生成したFBX'},
-  adjusted:{key:'r2',label:'Astra 調整版',hint:'原本を残して調整したFBX'},
+  adjusted:{key:'r2',label:'PRISM-D 調整版',hint:'原本を残して調整したFBX'},
   assembly:{key:'r1',label:'全身プレビュー',hint:'体・顔・髪を合わせた確認用モデル'}
  }
  const stages={
@@ -83,7 +83,7 @@ export function organizer({$,refresh,toast,pref}){
  })())
  const picked=new Set()
  let editing=false,shown=[],all=[]
- const defaults=a=>a.build?'ライカ｜組み立て':['Fringe','Cascade','Portrait'].includes(a.avatar)?'ライカ｜人物・顔＋髪':a.avatar?'ライカ｜人物・'+({tripo:'Tripo 原本',adjusted:'Astra 調整版',assembly:'全身'}[a.take]||'その他'):a.light?'ライカ｜軽量版 R3':a.refit?'ライカ｜四面図調整 R2':a.repair?'ライカ｜初回修正 R1':a.part?(a.variant?'ライカ｜再生成':'ライカ｜衣装・アクセサリー'):a.type==='local'?'ローカル':a.original?'以前のTripoモデル':'未分類'
+ const defaults=a=>a.build?'ライカ｜組み立て':['Fringe','Cascade','Portrait'].includes(a.avatar)?'ライカ｜人物・顔＋髪':a.avatar?'ライカ｜人物・'+({tripo:'Tripo 原本',adjusted:'PRISM-D 調整版',assembly:'全身'}[a.take]||'その他'):a.light?'ライカ｜軽量版 R3':a.refit?'ライカ｜四面図調整 R2':a.repair?'ライカ｜初回修正 R1':a.part?(a.variant?'ライカ｜再生成':'ライカ｜衣装・アクセサリー'):a.type==='local'?'ローカル':a.original?'以前のTripoモデル':'未分類'
  const category=a=>assigned.get(a.id)||(a.mtoon?'ライカ｜R3 MToon':defaults(a))
  const visible=a=>!$('#group').value||category(a)===$('#group').value
  const clear=()=>{picked.clear();editing=false;$('#group').value=''}

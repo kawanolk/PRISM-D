@@ -19,9 +19,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            exe: target/release/astra
+            exe: target/release/prism-d
           - os: windows-latest
-            exe: target/release/astra.exe
+            exe: target/release/prism-d.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -75,15 +75,15 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           bash scripts/build-macos.sh
-          test -f dist/Astra-macos.zip
-          unzip -l dist/Astra-macos.zip
+          test -f dist/PRISM-D-macos.zip
+          unzip -l dist/PRISM-D-macos.zip
 
       - name: Upload macOS artifact
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Astra-macos
-          path: dist/Astra-macos.zip
+          name: PRISM-D-macos
+          path: dist/PRISM-D-macos.zip
           if-no-files-found: error
 
       - name: Stage Windows artifact
@@ -91,10 +91,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $stage = Join-Path $env:RUNNER_TEMP 'astra-windows'
+          $stage = Join-Path $env:RUNNER_TEMP 'prism-d-windows'
           $licenses = Join-Path $stage 'licenses'
           New-Item -ItemType Directory -Path $licenses -Force | Out-Null
-          Copy-Item -LiteralPath 'target/release/astra.exe' -Destination $stage
+          Copy-Item -LiteralPath 'target/release/prism-d.exe' -Destination (Join-Path $stage 'PRISM-D.exe')
           Copy-Item -LiteralPath 'THIRD_PARTY.md' -Destination $stage
           $notices = @(Get-ChildItem -Path 'licenses' -Filter '*.txt' -File)
           if ($notices.Count -eq 0) { throw 'licenses/*.txt not found' }
@@ -105,8 +105,8 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Astra-windows
-          path: ${{ runner.temp }}/astra-windows
+          name: PRISM-D-windows
+          path: ${{ runner.temp }}/prism-d-windows
           if-no-files-found: error
 
   smoke-intel:
@@ -147,5 +147,5 @@ jobs:
 
       - name: Smoke test
         run: |
-          file target/release/astra
-          node tests/smoke.cjs target/release/astra
+          file target/release/prism-d
+          node tests/smoke.cjs target/release/prism-d

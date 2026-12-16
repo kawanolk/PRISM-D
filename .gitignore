@@ -1,5 +1,5 @@
 # Deny everything by default (recursively, including new directories).
-# Only the public portable Astra sources below are explicitly unignored.
+# Only the public portable PRISM-D sources below are explicitly unignored.
 *
 
 # Repository configuration
@@ -48,7 +48,7 @@
 !/scripts/bundle-macos.py
 !/packaging/
 !/packaging/Info.plist
-!/packaging/Astra.ico
+!/packaging/PRISM-D.ico
 
 # Notices
 !/THIRD_PARTY.md

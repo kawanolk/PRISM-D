@@ -129,7 +129,7 @@ pub fn run(server: Server, state: &Arc<State>, idle: Option<Duration>) -> Result
         if state.stop.load(SeqCst) {
             let end = *deadline.get_or_insert_with(|| Instant::now() + GRACE);
             if Instant::now() >= end {
-                eprintln!("astra: 応答のない接続を待たずに終了します");
+                eprintln!("prism-d: 応答のない接続を待たずに終了します");
                 break;
             }
         }
@@ -155,7 +155,7 @@ fn worker(server: &Server, state: &State, idle: Option<Duration>) -> Result<()> 
         state.busy.fetch_add(1, SeqCst);
         let _busy = Busy(state);
         if panic::catch_unwind(AssertUnwindSafe(|| handle(state, req))).is_err() {
-            eprintln!("astra: リクエストの処理中に異常が発生しました");
+            eprintln!("prism-d: リクエストの処理中に異常が発生しました");
         }
     }
     Ok(())
@@ -361,7 +361,7 @@ fn mime(path: &str) -> &'static str {
 
 fn reply(req: Request, result: Result<Value>) {
     let value = result.unwrap_or_else(|e| {
-        eprintln!("astra: {e:#}");
+        eprintln!("prism-d: {e:#}");
         Value::Bool(false)
     });
     json(req, &value)

@@ -1,10 +1,10 @@
-# Astra
+# PRISM-D
 
 Mac と Windows で GLB・FBX を確認できる、ローカルの 3D モデル比較アプリです。Rust 製の実行ファイルがパソコン内で起動し、既定のブラウザに日本語の作業画面を開きます。ビューアの JavaScript、Three.js、アイコン、デコーダーは実行ファイルに含まれています。
 
 ## 使い始める
 
-1. 配布用 ZIP を展開します。Mac では **Astra.app**、Windows では **astra.exe** を開きます。起動には WebGL 2 が使えるブラウザが必要です。
+1. 配布用 ZIP を展開します。Mac では **PRISM-D.app**、Windows では **PRISM-D.exe** を開きます。起動には WebGL 2 が使えるブラウザが必要です。
 2. 上部の **新規作業** で名前を決めます。作業ごとに新しいフォルダができ、同じ名前の作業があるときは別の名前を入力できます。
 3. **モデルを追加** から GLB か FBX を選びます。ファイルをドロップしても追加できます。単体で読み込めるモデルを使ってください。
 4. **設定画** では A に 3D モデルを表示します。B の **設定画を開く** から PNG・JPEG・WebP を関連付けます。別の 3D モデルと並べるときは **修正** を選びます。
@@ -19,8 +19,10 @@ Mac 版は Apple Silicon と Intel の両方を収録し、ビルド時の対象
 
 | OS | 標準のデータフォルダ |
 | --- | --- |
-| macOS | `~/Library/Application Support/Astra` |
-| Windows | `%LOCALAPPDATA%\Astra` |
+| macOS | `~/Library/Application Support/PRISM-D` |
+| Windows | `%LOCALAPPDATA%\PRISM-D` |
+
+**Astra から更新した場合** は、新しい `PRISM-D` フォルダがなく、同じ場所に以前の `Astra` フォルダがあると、そのまま使います。両方ある場合は `PRISM-D` を優先します。フォルダの移動や統合は行いません。別の保存先を選ぶときは `--data-dir` で指定してください。
 
 標準ライブラリはデータフォルダの直下にあります。名前を付けた作業はその中の `Projects/<作業名>` に保存されます。作業名のボタンから現在の保存先を確認できます。
 
@@ -34,7 +36,7 @@ Mac 版は Apple Silicon と Intel の両方を収録し、ビルド時の対象
 | `ReviewNotes/` | 赤ペン画像、コメント、指摘位置などの履歴 |
 | `cache/` | 作業中の一時ファイルや移行した作業のキャッシュ |
 
-**別の PC に持っていくとき** は、両方で Astra を終了してから、対象の `Projects/<作業名>` を中身ごと移行先の `Projects` にコピーします。移行先で同名の作業を上書きしないでください。コピーした作業を同一の `Projects` に重複して置くと、同じ ID の保存先を特定できなくなります。表示名、お気に入り、分類、非表示の設定は、使用中のブラウザに保存されます。
+**別の PC に持っていくとき** は、両方で PRISM-D を終了してから、対象の `Projects/<作業名>` を中身ごと移行先の `Projects` にコピーします。移行先で同名の作業を上書きしないでください。コピーした作業を同一の `Projects` に重複して置くと、同じ ID の保存先を特定できなくなります。表示名、お気に入り、分類、非表示の設定は、使用中のブラウザに保存されます。
 
 Rust 版はローカルファイルの確認と保存に対応しています。Tripo アカウントとの同期、課金を伴う再生成、個別の制作資料やモデルは含みません。アプリはループバックアドレス `127.0.0.1` で待ち受けます。
 
@@ -67,7 +69,7 @@ npm ci --ignore-scripts
 bash scripts/build-macos.sh
 ```
 
-初回の出力先は `dist/Astra.app` と `dist/Astra-macos.zip` です。実行ファイルのビルド、アプリの署名、起動・保存・再起動の試験を行います。
+初回の出力先は `dist/PRISM-D.app` と `dist/PRISM-D-macos.zip` です。実行ファイルのビルド、アプリの署名、起動・保存・再起動の試験を行います。
 
 ### 動作確認
 
@@ -76,14 +78,14 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked --release
-node tests/smoke.cjs target/release/astra
+node tests/smoke.cjs target/release/prism-d
 ```
 
-Windows ではテストの実行ファイル名を `target/release/astra.exe` にします。ブラウザの操作も確認するには、テスト用 Chromium を用意して `--browser` を追加します。既存の Chrome を使う場合は、実行ファイルのパスを環境変数 `CHROME_PATH` に指定できます。
+Windows ではテストの実行ファイル名を `target/release/prism-d.exe` にします。ブラウザの操作も確認するには、テスト用 Chromium を用意して `--browser` を追加します。既存の Chrome を使う場合は、実行ファイルのパスを環境変数 `CHROME_PATH` に指定できます。
 
 ```sh
 npx --no-install playwright-core install chromium
-node tests/smoke.cjs target/release/astra --browser
+node tests/smoke.cjs target/release/prism-d --browser
 ```
 
 テストは一時ディレクトリに作ったサンプルデータで実行します。[GitHub Actions](workflows/build.yml) はプッシュ時、プルリクエスト時、手動実行時にテストとビルドを行い、結果を Actions の成果物として保存します。自動公開の処理はありません。

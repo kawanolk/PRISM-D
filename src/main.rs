@@ -19,11 +19,14 @@ use std::{env, thread};
 
 const LOCK: &str = "astra-server.lock";
 const INFO: &str = "astra-server.json";
-const HELP: &str = "Astra ローカルビューア
+const HELP: &str = "PRISM-D ローカルビューア
 
-使い方: astra [オプション]
+使い方: prism-d [オプション]
 
-  --data-dir PATH     データフォルダ（既定: OS のアプリデータ内の Astra）
+  --data-dir PATH     データフォルダ（既定: OS のアプリデータ内の PRISM-D、
+                      Linux などでは prism-d。PRISM-D がなく既存の Astra
+                      （Linux などでは astra）フォルダがある場合は、移動せずに
+                      そのフォルダを引き続き使います）
   --port N            待ち受けポート（既定 18748、0 で自動割り当て）
   --no-open           ブラウザを開かない（データフォルダが使用中ならエラー）
   --idle-seconds N    無操作で終了するまでの秒数（既定 600、0 で無効）
@@ -42,7 +45,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("astra: {e:#}");
+            eprintln!("prism-d: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -76,7 +79,7 @@ fn run() -> Result<()> {
         Ok(server) => server,
         Err(e) if opts.open && !opts.explicit_port => {
             eprintln!(
-                "astra: 127.0.0.1:{} で待ち受けできないため、空いているポートを使います: {e}",
+                "prism-d: 127.0.0.1:{} で待ち受けできないため、空いているポートを使います: {e}",
                 opts.port
             );
             tiny_http::Server::http(("127.0.0.1", 0))
@@ -93,7 +96,7 @@ fn run() -> Result<()> {
     print_url(&url);
     let instance = uuid::Uuid::new_v4().to_string();
     if let Err(e) = write_info(&dir, port, &instance) {
-        eprintln!("astra: 起動情報を保存できません: {e:#}");
+        eprintln!("prism-d: 起動情報を保存できません: {e:#}");
     }
     if opts.open {
         open(&url);
@@ -172,28 +175,55 @@ fn default_dir() -> Result<PathBuf> {
             .filter(|p| p.is_absolute())
             .context("ホームフォルダが見つかりません。--data-dir を指定してください")
     };
-    if cfg!(target_os = "macos") {
-        return Ok(home()?
-            .join("Library")
-            .join("Application Support")
-            .join("Astra"));
-    }
-    if cfg!(windows) {
-        return match absolute("LOCALAPPDATA") {
-            Some(local) => Ok(local.join("Astra")),
-            None => Ok(home()?.join("AppData").join("Local").join("Astra")),
+    let (base, new, old) = if cfg!(target_os = "macos") {
+        (
+            home()?.join("Library").join("Application Support"),
+            "PRISM-D",
+            "Astra",
+        )
+    } else if cfg!(windows) {
+        let base = match absolute("LOCALAPPDATA") {
+            Some(local) => local,
+            None => home()?.join("AppData").join("Local"),
         };
+        (base, "PRISM-D", "Astra")
+    } else {
+        let base = match absolute("XDG_DATA_HOME") {
+            Some(data) => data,
+            None => home()?.join(".local").join("share"),
+        };
+        (base, "prism-d", "astra")
+    };
+    select_data_dir(&base, new, old)
+}
+
+/// 新しい既定フォルダがあればそれを、なければ既存の旧フォルダを、どちらもなければ新しいフォルダを選ぶ。
+/// ここではフォルダの作成・移動・削除を行わない。
+fn select_data_dir(base: &Path, new: &str, old: &str) -> Result<PathBuf> {
+    let new_dir = base.join(new);
+    if dir_present(&new_dir)? {
+        return Ok(new_dir);
     }
-    match absolute("XDG_DATA_HOME") {
-        Some(data) => Ok(data.join("astra")),
-        None => Ok(home()?.join(".local").join("share").join("astra")),
+    let old_dir = base.join(old);
+    if dir_present(&old_dir)? {
+        return Ok(old_dir);
     }
+    Ok(new_dir)
+}
+
+fn dir_present(path: &Path) -> Result<bool> {
+    path.try_exists().with_context(|| {
+        format!(
+            "データフォルダを確認できません: {}。--data-dir を指定してください",
+            path.display()
+        )
+    })
 }
 
 fn reopen(dir: &Path, open_browser: bool) -> Result<()> {
     if !open_browser {
         bail!(
-            "データフォルダは既に別の Astra が使用中です: {}",
+            "データフォルダは既に別の PRISM-D が使用中です: {}",
             dir.display()
         );
     }
@@ -211,7 +241,7 @@ fn reopen(dir: &Path, open_browser: bool) -> Result<()> {
         thread::sleep(Duration::from_millis(100));
     }
     bail!(
-        "データフォルダは別のプロセスが使用中で、起動中の Astra を確認できません: {}",
+        "データフォルダは別のプロセスが使用中で、起動中の PRISM-D を確認できません: {}",
         dir.display()
     )
 }
@@ -310,6 +340,39 @@ fn open(url: &str) {
                 let _ = child.wait();
             });
         }
-        Err(e) => eprintln!("astra: ブラウザを開けませんでした ({e}): {url}"),
+        Err(e) => eprintln!("prism-d: ブラウザを開けませんでした ({e}): {url}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn falls_back_to_existing_original_dir() {
+        let base = tempfile::tempdir().expect("tempdir");
+        fs::create_dir(base.path().join("Astra")).expect("create old dir");
+        let dir = select_data_dir(base.path(), "PRISM-D", "Astra").expect("select");
+        assert_eq!(dir, base.path().join("Astra"));
+        assert!(!base.path().join("PRISM-D").exists());
+    }
+
+    #[test]
+    fn clean_install_uses_new_dir_without_creating() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let dir = select_data_dir(base.path(), "prism-d", "astra").expect("select");
+        assert_eq!(dir, base.path().join("prism-d"));
+        assert!(!dir.exists());
+        assert!(!base.path().join("astra").exists());
+    }
+
+    #[test]
+    fn prefers_new_dir_when_both_exist() {
+        let base = tempfile::tempdir().expect("tempdir");
+        fs::create_dir(base.path().join("PRISM-D")).expect("create new dir");
+        fs::create_dir(base.path().join("Astra")).expect("create old dir");
+        let dir = select_data_dir(base.path(), "PRISM-D", "Astra").expect("select");
+        assert_eq!(dir, base.path().join("PRISM-D"));
+        assert!(base.path().join("Astra").is_dir());
     }
 }

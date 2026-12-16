@@ -1,5 +1,5 @@
 'use strict'
-// Usage: node tests/smoke.cjs <path-to-built-astra[.exe]> [--browser]
+// Usage: node tests/smoke.cjs <path-to-built-PRISM-D-server[.exe]> [--browser]
 const assert=require('node:assert/strict')
 const {spawn}=require('node:child_process')
 const {createHash}=require('node:crypto')
@@ -152,6 +152,8 @@ async function checkClient(c,base){
  assert.equal(index.status,200,'index')
  const html=await index.text()
  assert.match(html,META,'meta marker')
+ assert.match(html,/<title>PRISM-D · モデル比較<\/title>/,'PRISM-D title')
+ assert.match(html,/<strong>PRISM-D<\/strong>/,'PRISM-D brand')
  for(const [k,v] of SECURITY)assert.equal(index.headers.get(k),v,'header '+k)
  const inline=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].filter(m=>!/\bsrc\s*=/i.test(m[1]))
  assert.equal(inline.length,1,'single inline script')
@@ -488,6 +490,7 @@ async function checkBrowser(base,dataDir){
   await p.waitForSelector('#newWork')
   await p.waitForSelector('.emptyWork')
   assert.match(await p.content(),META,'rust root')
+  assert.equal(await p.locator('header strong').textContent(),'PRISM-D','served brand')
   assert.equal(await p.locator('.A canvas:visible').count(),0,'blank root with malformed preferences')
   assert.deepEqual(errors,[],'malformed preferences page errors')
   await shot('astra-01-initial-blank.png')
@@ -498,6 +501,9 @@ async function checkBrowser(base,dataDir){
   await p.click('#freshConfirm')
   await p.waitForFunction(n=>document.querySelector('#currentProject')?.textContent===n,name)
   await p.waitForSelector('.emptyWork')
+  await p.waitForFunction(t=>document.title===t,name+' · PRISM-D')
+  assert.equal(await p.title(),name+' · PRISM-D','project title')
+  assert.equal(await p.locator('header strong').textContent(),'PRISM-D','project brand')
   const g1=box(.6),g2=box(.8),drawing=png(12,12,[40,160,90])
   const upload=(n,buffer)=>p.setInputFiles('#file',{name:n,mimeType:'model/gltf-binary',buffer})
   const decoded=selector=>p.locator(selector).evaluate(async img=>{await img.decode();return img.naturalWidth})
@@ -601,7 +607,7 @@ async function checkBrowser(base,dataDir){
 }
 
 async function main(){
- if(!target){console.error('usage: node tests/smoke.cjs <path-to-astra[.exe]> [--browser]');process.exitCode=2;return}
+ if(!target){console.error('usage: node tests/smoke.cjs <path-to-PRISM-D-server[.exe]> [--browser]');process.exitCode=2;return}
  assert(fs.statSync(binary).isFile(),'missing binary '+binary)
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'astra-smoke-'))
  const servers=[]
