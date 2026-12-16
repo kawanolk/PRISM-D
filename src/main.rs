@@ -1,0 +1,315 @@
+#![forbid(unsafe_code)]
+
+mod http;
+mod notes;
+mod store;
+
+use anyhow::{anyhow, bail, Context, Result};
+use fs2::FileExt;
+use serde_json::{json, Value};
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use std::{env, thread};
+
+const LOCK: &str = "astra-server.lock";
+const INFO: &str = "astra-server.json";
+const HELP: &str = "Astra ローカルビューア
+
+使い方: astra [オプション]
+
+  --data-dir PATH     データフォルダ（既定: OS のアプリデータ内の Astra）
+  --port N            待ち受けポート（既定 18748、0 で自動割り当て）
+  --no-open           ブラウザを開かない（データフォルダが使用中ならエラー）
+  --idle-seconds N    無操作で終了するまでの秒数（既定 600、0 で無効）
+  -h, --help          このヘルプを表示
+";
+
+struct Options {
+    data_dir: Option<PathBuf>,
+    port: u16,
+    explicit_port: bool,
+    open: bool,
+    idle: u64,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("astra: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let Some(opts) = parse()? else {
+        return Ok(());
+    };
+    let dir = match opts.data_dir {
+        Some(dir) => dir,
+        None => default_dir()?,
+    };
+    fs::create_dir_all(&dir)
+        .with_context(|| format!("データフォルダを作成できません: {}", dir.display()))?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(LOCK))
+        .with_context(|| format!("ロックファイルを開けません: {}", dir.display()))?;
+    if let Err(e) = lock.try_lock_exclusive() {
+        if e.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
+            return Err(e).context("データフォルダをロックできません");
+        }
+        return reopen(&dir, opts.open);
+    }
+    let store = store::Store::new(dir.clone())?;
+    let server = match tiny_http::Server::http(("127.0.0.1", opts.port)) {
+        Ok(server) => server,
+        Err(e) if opts.open && !opts.explicit_port => {
+            eprintln!(
+                "astra: 127.0.0.1:{} で待ち受けできないため、空いているポートを使います: {e}",
+                opts.port
+            );
+            tiny_http::Server::http(("127.0.0.1", 0))
+                .map_err(|e| anyhow!("127.0.0.1 で待ち受けできません: {e}"))?
+        }
+        Err(e) => bail!("127.0.0.1:{} で待ち受けできません: {e}", opts.port),
+    };
+    let port = server
+        .server_addr()
+        .to_ip()
+        .context("待ち受けポートを取得できません")?
+        .port();
+    let url = format!("http://127.0.0.1:{port}/");
+    print_url(&url);
+    let instance = uuid::Uuid::new_v4().to_string();
+    if let Err(e) = write_info(&dir, port, &instance) {
+        eprintln!("astra: 起動情報を保存できません: {e:#}");
+    }
+    if opts.open {
+        open(&url);
+    }
+    let idle = (opts.idle > 0).then(|| Duration::from_secs(opts.idle));
+    let state = Arc::new(http::State::new(store, port, instance.clone()));
+    let result = http::run(server, &state, idle);
+    state.close();
+    remove_info(&dir, &instance);
+    drop(lock);
+    result
+}
+
+fn parse() -> Result<Option<Options>> {
+    let mut opts = Options {
+        data_dir: None,
+        port: 18748,
+        explicit_port: false,
+        open: true,
+        idle: 600,
+    };
+    let mut args = env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        let name = arg
+            .to_str()
+            .ok_or_else(|| anyhow!("不明な引数です: {}", arg.to_string_lossy()))?;
+        match name {
+            "-h" | "--help" => {
+                let _ = std::io::stdout().write_all(HELP.as_bytes());
+                return Ok(None);
+            }
+            "--data-dir" => {
+                let path = PathBuf::from(value(&mut args, name)?);
+                if path.as_os_str().is_empty() {
+                    bail!("--data-dir の値が空です");
+                }
+                opts.data_dir = Some(path);
+            }
+            "--port" => {
+                opts.port = number(&mut args, name)?;
+                opts.explicit_port = true;
+            }
+            "--idle-seconds" => opts.idle = number(&mut args, name)?,
+            "--no-open" => opts.open = false,
+            _ if name.starts_with("-psn_") => {}
+            _ => bail!("不明な引数です: {name}（--help を参照）"),
+        }
+    }
+    Ok(Some(opts))
+}
+
+fn value(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<OsString> {
+    args.next()
+        .with_context(|| format!("{name} に値が必要です"))
+}
+
+fn number<T: std::str::FromStr>(
+    args: &mut impl Iterator<Item = OsString>,
+    name: &str,
+) -> Result<T> {
+    let raw = value(args, name)?;
+    raw.to_str()
+        .and_then(|s| s.parse().ok())
+        .with_context(|| format!("{name} の値が不正です: {}", raw.to_string_lossy()))
+}
+
+#[allow(deprecated)]
+fn default_dir() -> Result<PathBuf> {
+    let absolute = |name: &str| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let home = || {
+        env::home_dir()
+            .filter(|p| p.is_absolute())
+            .context("ホームフォルダが見つかりません。--data-dir を指定してください")
+    };
+    if cfg!(target_os = "macos") {
+        return Ok(home()?
+            .join("Library")
+            .join("Application Support")
+            .join("Astra"));
+    }
+    if cfg!(windows) {
+        return match absolute("LOCALAPPDATA") {
+            Some(local) => Ok(local.join("Astra")),
+            None => Ok(home()?.join("AppData").join("Local").join("Astra")),
+        };
+    }
+    match absolute("XDG_DATA_HOME") {
+        Some(data) => Ok(data.join("astra")),
+        None => Ok(home()?.join(".local").join("share").join("astra")),
+    }
+}
+
+fn reopen(dir: &Path, open_browser: bool) -> Result<()> {
+    if !open_browser {
+        bail!(
+            "データフォルダは既に別の Astra が使用中です: {}",
+            dir.display()
+        );
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(port) = running(dir, deadline) {
+            let url = format!("http://127.0.0.1:{port}/");
+            print_url(&url);
+            open(&url);
+            return Ok(());
+        }
+        if Instant::now() + Duration::from_millis(100) >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    bail!(
+        "データフォルダは別のプロセスが使用中で、起動中の Astra を確認できません: {}",
+        dir.display()
+    )
+}
+
+fn running(dir: &Path, deadline: Instant) -> Option<u16> {
+    let info: Value = serde_json::from_slice(&fs::read(dir.join(INFO)).ok()?).ok()?;
+    let port = u16::try_from(info["port"].as_u64()?).ok()?;
+    let instance = info["instance"].as_str()?;
+    probe(port, instance, deadline).then_some(port)
+}
+
+fn probe(port: u16, instance: &str, deadline: Instant) -> bool {
+    let left = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut))
+    };
+    let check = || -> std::io::Result<bool> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let mut stream = TcpStream::connect_timeout(&addr, left()?.min(Duration::from_secs(1)))?;
+        stream.set_write_timeout(Some(left()?))?;
+        write!(
+            stream,
+            "GET /astra-instance HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut data = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            stream.set_read_timeout(Some(left()?))?;
+            let n = stream.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&chunk[..n]);
+            if data.len() > 1 << 16 {
+                return Ok(false);
+            }
+        }
+        let text = String::from_utf8_lossy(&data);
+        Ok(text
+            .split_once("\r\n\r\n")
+            .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+            .is_some_and(|v| v["app"] == "astra" && v["instance"] == instance))
+    };
+    check().unwrap_or(false)
+}
+
+fn remove_info(dir: &Path, instance: &str) {
+    let path = dir.join(INFO);
+    let ours = fs::read(&path)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+        .is_some_and(|info| info["instance"] == instance);
+    if ours {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn write_info(dir: &Path, port: u16, instance: &str) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut tmp, &json!({ "port": port, "instance": instance }))?;
+    tmp.persist(dir.join(INFO))?;
+    Ok(())
+}
+
+fn print_url(url: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{url}");
+    let _ = out.flush();
+}
+
+fn open(url: &str) {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut cmd = Command::new("/usr/bin/open");
+        cmd.arg(url);
+        cmd
+    } else if cfg!(windows) {
+        let exe = env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("System32").join("rundll32.exe"))
+            .unwrap_or_else(|| PathBuf::from("rundll32.exe"));
+        let mut cmd = Command::new(exe);
+        cmd.args(["url.dll,FileProtocolHandler", url]);
+        cmd
+    } else {
+        let mut cmd = Command::new("xdg-open");
+        cmd.arg(url);
+        cmd
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match cmd.spawn() {
+        Ok(mut child) => {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => eprintln!("astra: ブラウザを開けませんでした ({e}): {url}"),
+    }
+}

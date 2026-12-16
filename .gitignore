@@ -1,0 +1,56 @@
+# Deny everything by default (recursively, including new directories).
+# Only the public portable Astra sources below are explicitly unignored.
+*
+
+# Repository configuration
+!/.gitignore
+!/.gitattributes
+!/.github/
+!/.github/README.md
+!/.github/workflows/
+!/.github/workflows/build.yml
+
+# Rust crate
+!/Cargo.toml
+!/Cargo.lock
+!/build.rs
+!/src/
+!/src/*.rs
+
+# Tests
+!/tests/
+!/tests/*.rs
+!/tests/*.cjs
+
+# Node dependencies manifest
+!/package.json
+!/package-lock.json
+
+# Web front end
+!/index.html
+!/style.css
+!/review.css
+!/app.js
+!/project.js
+!/mtoon.js
+!/assembly.js
+!/assemblyBones.js
+!/review.js
+!/groups.js
+!/vendor/
+!/vendor/three-vrm/
+!/vendor/three-vrm/three-vrm.module.js
+!/vendor/three-vrm/three-vrm-LICENSE.txt
+
+# Packaging
+!/scripts/
+!/scripts/build-macos.sh
+!/scripts/bundle-macos.py
+!/packaging/
+!/packaging/Info.plist
+!/packaging/Astra.ico
+
+# Notices
+!/THIRD_PARTY.md
+!/licenses/
+!/licenses/*.txt

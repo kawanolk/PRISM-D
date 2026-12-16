@@ -1,0 +1,87 @@
+/* Library controls share Astra's existing lavender and mint accents. */
+#localModels,#hiddenModels{gap:6px;font-size:12px;color:#c5cede}
+#localState{padding:3px 7px;border-radius:5px;background:#1c373a;color:#8be2cc;font-size:11px}
+#hiddenModels{margin-left:auto;padding:5px 7px}
+#hiddenCount{color:#b8c1d8}
+:is(#localModels,#hiddenModels)[aria-pressed=true]{color:#e6dfff;background:#403964}
+#hiddenModels svg{width:15px}
+#bulk button{font-size:12px;padding:7px 8px}
+#hideRows{color:#cfdbef;background:#343d50}
+#hideRows:hover:enabled{background:#424c65}
+#bulk button:disabled,.reviewDialog button:disabled{cursor:default;opacity:.45}
+.rowTools{display:flex;flex-direction:column;gap:2px;flex:none}
+.rowTools .visibility:hover{color:#d5ceff}
+#list .item:has(>input[type=checkbox])>div:nth-child(3){flex:1;min-width:0}
+#list .item:has(>input[type=checkbox]) .rowTools{display:none}
+#redPen{color:#ffbdc3;background:#492b3c;gap:6px}
+#redPen:is(:hover,:focus-visible){background:#60364b;color:#ffe3e6}
+#noteHistory{padding-inline:8px;margin-left:-6px}
+.reviewDialog{
+ width:min(1600px,96vw);height:94dvh;max-height:96dvh;max-width:98vw;
+ padding:0;background:#1b1f2c;overflow:hidden;box-shadow:0 20px 65px #06091399;
+}
+.reviewDialog[open]{display:flex;flex-direction:column}
+.reviewDialog::backdrop{background:#0e111cd9}
+.reviewTools,.reviewBottom{display:flex;align-items:center;gap:10px;padding:13px 18px;flex:none}
+.reviewTools h3{margin:0 10px 0 0;font-size:16px;white-space:nowrap}
+#reviewTitle svg{color:#ff8d9f}
+.reviewTools button[aria-pressed=true]{background:#623449;color:#ffdee4}
+.reviewTools label{background:transparent;padding:0;margin:0 5px;border:none;white-space:nowrap;font-size:12px}
+.reviewTools input[type=range]{width:94px;accent-color:#ff7387;margin:0;padding:0;cursor:pointer}
+.reviewTools button{padding:8px;color:#d7dcea}
+.reviewTools :is(button,input):focus-visible,.reviewBottom button:focus-visible{outline:2px solid #ebce8c}
+.reviewTools select{margin:0;min-width:0}
+.reviewPaper{background:#10131d;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:5px 12px 10px}
+#ink,#notePhoto{display:block;max-width:100%;max-height:100%;object-fit:contain;flex:none;box-shadow:0 4px 16px #090a1455}
+#ink{touch-action:none;cursor:crosshair;user-select:none}
+#notePhoto{width:auto;height:auto}
+.reviewBottom textarea{resize:none;min-width:140px;flex:1;padding:8px 12px;font:inherit;font-size:13px;line-height:1.4;background:#111521;color:#ecf2ff;border:1px solid #43495d;border-radius:7px}
+.reviewBottom textarea:focus{outline:1px solid #b09aff}
+.reviewBottom textarea::placeholder{color:#9ea8c1}
+.reviewBottom>span{font-size:12px;color:#b9c3d7;max-width:230px}
+.reviewPrimary{background:#7660d5;color:#fff;padding:11px 16px}
+.reviewPrimary:hover:enabled{background:#8b77e5}
+#savedInfo>div{min-width:0;flex:1;overflow-wrap:anywhere}
+#savedComment{margin:0 0 4px;color:#f0f3fa;white-space:pre-wrap;max-height:14dvh;overflow-y:auto}
+#savedPath{color:#8ae4d3;font-size:12px;user-select:all}
+#loseInk{background:#a93951}
+#keepInk{background:#393f53}
+@media(max-width:1080px){
+ #bar{gap:4px;padding-inline:7px}
+ #bar button{font-size:12px;gap:4px;padding-inline:7px}
+ #noteHistory{margin-left:0}
+}
+@media(max-width:820px){
+ .reviewTools,.reviewBottom{gap:5px;padding:8px}
+ .reviewTools h3{font-size:14px;margin-right:3px}
+ .reviewTools button,.reviewTools .group button{padding:7px;font-size:12px;gap:4px}
+ .reviewTools label input[type=range]{width:65px}
+ .reviewBottom>span{max-width:140px}
+}
+@media(max-width:700px){
+ #localModels{gap:3px;font-size:11px;padding-inline:4px}
+ #localState{display:none}
+ #bar button{padding:5px 4px;font-size:10px}
+ #bar,#bar button{gap:2px}
+ #bar #noteHistory svg{display:block}
+ #bar #noteHistory{padding-inline:4px}
+ .reviewTools,.reviewBottom{flex-wrap:wrap}
+ .reviewTools .group button svg,#reviewTitle{display:none}
+ .reviewTools label{margin:0}
+ .reviewTools input[type=range]{width:64px}
+ .reviewBottom>span{font-size:11px}
+ .reviewBottom textarea{font-size:12px}
+ .reviewPaper{padding:0 4px 5px}
+}
+@media(max-width:510px){
+ header #open svg{display:none}
+ #bar #link,#bar #save{font-size:0;gap:0}
+ #bar #link svg,#bar #save svg{display:block}
+ #bar button{padding:5px 3px}
+ .reviewBottom>span{width:100%;max-width:100%;order:3;text-align:center}
+ .reviewTools button,.reviewTools .group button{padding:6px 4px}
+ .reviewTools{gap:2px}
+ #reviewEditor .reviewTools label{font-size:0;gap:0}
+ #inkWidth{width:50px}
+ #savedInfo>div{flex-basis:100%}
+}

@@ -1,0 +1,147 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Astra · モデル比較</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="review.css"><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script><script src="/node_modules/lucide/dist/umd/lucide.min.js"></script>
+<header><button id="menu" title="ライブラリの表示切替"><i data-lucide="panel-left"></i></button><svg width="31" height="32" viewBox="0 0 32 32"><path fill="#a592ff" d="M1 28 14 3h5L9 28zM19 11l12 17H20l-5-7z"/><path fill="#73e3d3" d="m26 1 1.5 4L32 7l-4.5 1.5L26 13l-2-4.5L20 7l4-2z"/></svg><strong>Astra</strong><span class="divider"></span><b>モデル比較</b>
+<button id="switchWork" title="作業フォルダを切り替え" aria-haspopup="dialog"><i data-lucide="folder"></i><span id="currentProject">標準ライブラリ</span><i data-lucide="chevron-down"></i></button>
+<div class="push"></div><button id="newWork" title="新しい作業フォルダを作成" aria-haspopup="dialog"><i data-lucide="file-plus-2"></i>新規作業</button><button id="localModels" aria-pressed="false" title="Models フォルダを更新順で表示します。GLB・FBX は自動で反映されます"><i data-lucide="folder-sync"></i>ローカル<span id="localState" role="status">自動同期</span></button><button id="sync"><i data-lucide="refresh-cw"></i>Tripo と同期</button><button id="open"><i data-lucide="folder-open"></i>モデルを開く</button><input type="file" multiple accept=".glb,.fbx" hidden id="file"><button id="exit" title="アプリを終了"><i data-lucide="power"></i></button></header>
+<dialog class="workDialog" id="freshDialog" aria-labelledby="freshTitle">
+ <form id="freshForm">
+  <h3 id="freshTitle"><i data-lucide="folder-plus"></i>新しい作業フォルダ</h3>
+  <label for="projectName">作業名</label>
+  <input id="projectName" maxlength="48" required autocomplete="off" autofocus aria-describedby="folderPreview freshError">
+  <div class="workPath" id="folderPreview"></div>
+  <p>モデル、設定画、採用記録、比較、赤ペン履歴をこのフォルダに保存します。今までの保存内容は残ります。</p>
+  <p id="freshTemporary" hidden>一時表示中のモデルと設定画は閉じます。元ファイルは変更しません。</p>
+  <div class="workError" id="freshError" role="alert"></div>
+  <div class="workActions"><button type="button" id="cancelFresh">キャンセル</button><button id="freshConfirm" class="workPrimary" type="submit">作成して始める</button></div>
+ </form>
+</dialog>
+<dialog class="workDialog" id="folderDialog" aria-labelledby="folderTitle">
+ <h3 id="folderTitle"><i data-lucide="folders"></i>作業フォルダ</h3>
+ <div id="folderLocation">
+  <div class="workPath" id="folderPath"></div>
+  <div class="workLinks"><button id="openFolder" hidden><i data-lucide="folder-open"></i>フォルダを開く</button><button id="copyFolder">パスをコピー</button></div>
+ </div>
+ <div id="folderError" class="workError" role="alert"></div>
+ <p id="folderTemporary" hidden>作業を切り替えると一時表示中のモデルと設定画は閉じます。元ファイルは変更しません。</p>
+ <div class="workCaption">作業を切り替え</div>
+ <div id="projectList"></div>
+ <div class="workActions"><button id="closeFolder">閉じる</button><button id="folderNew" class="workPrimary">新規作業</button></div>
+</dialog>
+<dialog class="workDialog" id="projectSync" aria-labelledby="projectSyncTitle">
+ <form method="dialog">
+  <h3 id="projectSyncTitle">Tripo と同期しますか？</h3>
+  <p>Tripo アカウントの既存モデルとプレビューをこの作業フォルダの cache に取得します。他の作業で使ったモデルも一覧に追加されます。</p>
+  <div class="workActions"><button value="cancel" autofocus>キャンセル</button><button value="sync" class="workPrimary">同期する</button></div>
+ </form>
+</dialog>
+<main><aside><h3>ライブラリ <small id="count" role="status"></small><button id="hiddenModels" title="手動で非表示にした項目を確認・復元" aria-pressed="false"><i data-lucide="eye-off"></i>非表示 <span id="hiddenCount">0</span></button></h3><label><i data-lucide="search"></i><input id="search" type="search" placeholder="名前・版・IDで検索" aria-label="表示中の一覧を検索"></label>
+<nav aria-label="ライブラリの種類">
+ <button data-filter="3d">3D</button><button data-filter="avatar" hidden>人物</button><button data-filter="outfit" class="on">衣装</button>
+ <button data-filter="adopted">採用済み <span id="adoptCount">0</span></button>
+ <button data-filter="assembly" title="素体から組み立てたモデルを工程ごとに表示"><i data-lucide="layers-3"></i>組み立て <span id="assemblyCount">0</span></button>
+ <button data-filter="all">すべて</button><button data-filter="fav" title="お気に入り" aria-label="お気に入り"><i data-lucide="star"></i></button>
+</nav>
+<div id="avatarTools" role="group" aria-label="ライカの人物パーツ" hidden>
+ <div class="versionTitle"><span>ライカ　147 cm</span><button id="avatarSheet" hidden>元絵と比較</button></div>
+ <div class="avatarCompare"><span>新規 Tripo</span><button data-avatar="RestartHead">顔</button><button data-avatar="RestartHair">髪</button><button id="fullPlate" hidden>全身設定画</button></div>
+ <div class="avatarCompare" id="tPoseVersions" hidden><span>Tポーズ</span><button data-avatar="MaidTPose" title="メイド服のTripo原本と最新版を比較">着衣版</button><button id="maidProgress" title="メイド服の袖とフリルを修正前後で比較" hidden>袖・フリル</button><button data-avatar="BodyTPose" title="体のTripo原本（Aポーズ）とTポーズを比較">素体</button></div>
+ <div class="avatarCompare" id="hairVersions" hidden><span>顔＋髪</span><button data-avatar="Fringe" title="前髪と横髪を顔に合わせ、設定画と比較" hidden>前髪・横髪</button><button data-avatar="Cascade" title="後ろ髪まで調整した顔と髪を設定画と比較" hidden>後ろ髪</button><button data-avatar="Portrait" title="設定画と顔を比較し、目と表情を確認" hidden>顔と目</button></div>
+ <div id="portraitPreview" role="group" aria-label="目と表情の一時プレビュー" hidden>
+  <div class="avatarCompare">
+   <span>視線</span>
+   <select id="gazeTarget" aria-label="動かす目" title="左右はライカ本人から見た向き"><option value="both">両目</option><option value="LeftEye">左目</option><option value="RightEye">右目</option></select>
+   <button data-gaze="left" title="正面画面の左を見る">←</button><button data-gaze="up" title="上を見る">↑</button>
+   <button data-gaze="centre" title="視線を正面に戻す">正面</button>
+   <button data-gaze="down" title="下を見る">↓</button><button data-gaze="right" title="正面画面の右を見る">→</button>
+  </div>
+  <div class="avatarCompare">
+   <span>まぶた</span>
+   <button data-lids="open">開く</button><button data-lids="half">半目</button><button data-lids="shut">閉じる</button>
+   <button data-lids="L" title="ライカの左目を閉じる">左閉じ</button><button data-lids="R" title="ライカの右目を閉じる">右閉じ</button>
+  </div>
+  <div class="avatarCompare">
+   <span>口形</span><button data-mouth="rest">標準</button><button data-mouth="A">あ</button><button data-mouth="I">い</button>
+   <button data-mouth="U">う</button><button data-mouth="E">え</button><button data-mouth="O">お</button>
+  </div>
+  <div class="avatarCompare">
+   <span>表情</span><button data-expression="smile">笑顔</button><button data-expression="worry">困り眉</button>
+   <button data-expression="brow">眉上げ</button><button id="faceOnly" title="髪を一時的に非表示">顔だけ</button>
+   <button id="faceReset" title="目・表情・髪の表示を標準に戻す">戻す</button>
+  </div>
+ </div>
+ <div class="avatarCompare" id="cascadePreview" role="group" aria-label="後ろ髪のボーンを一時的に動かす" hidden>
+  <span>揺れ確認</span><button data-flow="-1" title="背面から見て左に振った状態">左振り</button><button data-flow="0" aria-pressed="true">静止</button><button data-flow="1" title="背面から見て右に振った状態">右振り</button>
+ </div>
+ <div id="fringePreview" class="avatarCompare" role="group" aria-label="前髪の形を一時的に変更" hidden>
+  <span>前髪</span>
+  <button data-hair-key="" aria-pressed="true">標準</button><button data-hair-key="Fringe.Longer">長め</button><button data-hair-key="Fringe.Shorter">短め</button>
+  <button data-hair-key="Fringe.Sweep.L" title="ライカの左へ流す">左へ</button><button data-hair-key="Fringe.Sweep.R" title="ライカの右へ流す">右へ</button>
+ </div>
+ <div id="avatarPortrait" class="avatarStages" hidden>
+  <button data-avatar="Likeness" title="目元と横顔を作り込み、髪を作り直した全身モデル">顔・髪 新版</button>
+  <button id="portraitProgress" title="左に元絵合わせ、右に顔・髪の新版を表示">旧版と顔を比較</button>
+ </div>
+ <div class="avatarStages">
+  <button data-avatar="Final" title="顔・髪と衣装を四面図に合わせて調整した全身">元絵合わせ</button>
+  <button data-avatar="Optimized" title="UVの整理とリトポロジーを行った段階">UV整理</button>
+  <button data-avatar="Fit" title="衣装を体に合わせた直後の保存版">着せ付け</button>
+ </div>
+ <button id="avatarProgress" hidden><span>着せ付け</span><i data-lucide="arrow-right"></i><span>元絵合わせ</span>を比較</button>
+ <div class="avatarCompare"><span>素体</span><button data-avatar="Assembly" title="体・顔・髪の初回組み立て">A1</button><button data-avatar="Identity" title="体・顔・髪を調整した衣装装着前の保存版">A2</button>
+ <span>初回比較</span><button data-avatar="Body">体</button><button data-avatar="Head">顔</button><button data-avatar="Hair">髪</button></div>
+</div>
+<div id="versions" role="group" aria-label="衣装のバージョン" hidden>
+  <div class="versionTitle"><span>バージョン</span><button data-revision="all">すべての版<small></small></button></div>
+  <div class="versionChoices">
+    <button data-revision="toon" title="軽量版の形を保ち、元絵の陰影とMToon 1.0を適用したGLB" hidden><b>R3</b><span>MToon</span><small></small></button>
+    <button data-revision="r3" title="修正元から立体を整え、細かな陰影を塗りに分けたメッシュ。テクスチャは未適用" hidden><b>R3</b><span>軽量版</span><small></small></button>
+    <button data-revision="frillColor" title="フリル修正版のMToon GLBとカラー設定画を比較" hidden><i data-lucide="palette"></i><span>フリル 着色</span><small></small></button>
+    <button data-revision="frillMesh" title="フリル修正版のFBXと形状設定画を比較" hidden><i data-lucide="box"></i><span>フリル 形状</span><small></small></button>
+    <button data-revision="frillRetopo" title="Tripoで四角面にリトポロジーしたフリル5点を、形状設定画や処理前のFBXと比較" hidden><i data-lucide="grid-3x3"></i><span>Tripo リトポ</span><small></small></button>
+    <button data-revision="r2" title="四面図に合わせて調整した修正版"><b>R2</b><span>四面図調整</span><small></small></button>
+    <button data-revision="r1" title="最初のC++修正版"><b>R1</b><span>初回修正</span><small></small></button>
+    <button data-revision="source" title="修正に使ったTripoモデル。採用を変更しても残ります"><i data-lucide="box"></i><span>修正元</span><small></small></button>
+    <button data-revision="other" title="修正元以外の生成候補"><i data-lucide="git-fork"></i><span>その他の案</span><small></small></button>
+  </div>
+</div>
+<div id="organize"><select id="group" aria-label="分類で絞り込み"></select><button id="editGroups" title="複数選んで、非表示や分類を変更">複数選択</button></div>
+<div id="bulk" hidden><button id="selectRows">全選択</button><button id="hideRows" disabled>非表示にする</button><button id="assign" disabled>分類する</button></div>
+<div id="list"></div></aside>
+<dialog id="groupDialog">
+<form id="groupForm">
+<h3 id="groupTitle"></h3>
+<select id="dest" aria-label="移動先"></select>
+<input id="newName" maxlength="36" placeholder="新しい分類名" aria-label="新しい分類名" required>
+<p>この端末のアプリに保存します。モデル本体は変更されません。</p>
+<div><button type="button" id="cancelGroup">キャンセル</button><button id="commitGroup">保存</button></div>
+</form></dialog>
+<article><div id="bar"><div class="group"><button id="double" class="on"><i data-lucide="columns-2"></i>設定画</button><button id="repairMode" title="AとBに別々の3Dモデルを表示"><i data-lucide="git-compare"></i>修正</button><button id="single"><i data-lucide="square"></i>単体</button></div><button id="swap" title="左右を入れ替え"><i data-lucide="arrow-left-right"></i></button><div class="push"></div><button id="redPen" title="今の表示に赤ペンで修正箇所を描く"><i data-lucide="pen-line"></i>赤ペン</button><button id="noteHistory" title="赤ペンの履歴" aria-label="赤ペンの履歴"><i data-lucide="history"></i></button><button id="save" title="AとBのIDをSelection.jsonに保存"><i data-lucide="bookmark"></i>比較を保存</button><button id="link" class="on" title="カメラ連動"><i data-lucide="link-2"></i>カメラ連動</button><button id="spin" title="自動回転"><i data-lucide="rotate-3d"></i></button><button id="reset" title="視点を正面に戻す"><i data-lucide="scan"></i></button></div>
+<div id="views"></div><footer><span id="mouseHint"><i data-lucide="mouse"></i>ドラッグで回転　右ドラッグで移動　ホイールで拡大</span>
+<div id="avatarZooms" class="group" role="group" aria-label="ライカの拡大表示" hidden>
+ <button data-fringe="face" hidden>顔アップ</button><button data-fringe="eyes" title="目の動きとまぶたを拡大" hidden>目元</button><button data-fringe="all" hidden>髪全体</button>
+ <button data-fringe="far" title="45°で奥の目を拡大。もう一度押すと顔全体に戻る" hidden>奥の目</button><button data-fringe="ear" title="斜め・側面の耳を拡大。もう一度押すと顔全体に戻る" hidden>耳</button>
+ <button data-fringe="tips" title="巻き上がる毛先を拡大" hidden>毛先</button><button data-fringe="rear45" title="斜め後ろの補助設定画と比較" hidden>後ろ45°</button>
+ <button data-fringe="left45" title="左斜め前の補助設定画と比較" hidden>左45°</button><button data-fringe="right45" title="右斜め前の補助設定画と比較" hidden>右45°</button>
+ <button data-focus="front">顔</button><button data-focus="three">顔 45°</button><button data-focus="hair">後ろ髪</button>
+ <button data-focus="waist">腰</button><button data-focus="hand">手</button><button data-focus="shoe">足元</button>
+ <button data-focus="sleeves" data-maid hidden>袖</button><button data-focus="cuffs" data-maid hidden>袖口</button>
+ <button data-focus="neckline" data-maid hidden>襟</button><button data-focus="flounce" data-maid hidden>腰</button><button data-focus="hem" data-maid hidden>裾</button>
+</div>
+<div class="push"></div><div id="angles" class="group"><button>正面</button><button>左</button><button>右</button><button>背面</button><button>上</button></div></footer></article></main><div id="toast" hidden></div>
+<dialog id="adoptDialog">
+<h3 id="adoptTitle"></h3><p id="adoptText"></p>
+<div class="actions"><button id="adoptCancel">キャンセル</button><button id="adoptConfirm"></button></div>
+</dialog>
+<dialog id="regenDialog">
+<h3 id="regenTitle"></h3>
+<b>形状用 · Tripoに送る4枚</b><div id="sources"></div>
+<b>塗り用 · 採用後の参考資料</b><div id="paintViews"></div>
+<p id="separation"></p>
+<select id="meshMethod" aria-label="メッシュの生成方式">
+<option value="smart">きゃらくる方式 ｜ Smart Mesh P2・四角形・FBX</option>
+<option value="hd">HD v3.1 ｜ 四角形・FBX</option>
+</select>
+<p id="recipe"></p>
+<div class="actions"><button id="cancelRegen">キャンセル</button><button id="runRegen">1点を再生成</button></div>
+</dialog>
+<script type="module" src="app.js"></script></html>
