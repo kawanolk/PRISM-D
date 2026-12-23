@@ -1,0 +1,29 @@
+# Normalize text sources to LF in the repository and working tree.
+* text=auto eol=lf
+
+*.rs text eol=lf
+*.toml text eol=lf
+Cargo.lock text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.yml text eol=lf
+*.plist text eol=lf
+*.sh text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Vendored minified JavaScript: no textual diffs.
+/vendor/**/*.js -diff linguist-vendored
+
+*.png binary
+*.ico binary
+*.jpg binary
+*.glb binary
+*.fbx binary
+*.zip binary
+*.exe binary

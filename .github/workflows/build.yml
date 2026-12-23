@@ -1,0 +1,153 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            exe: target/release/prism-d
+          - os: windows-latest
+            exe: target/release/prism-d.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+
+      - name: Install Rust (stable, rustfmt, clippy)
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Install npm dependencies
+        run: npm ci --ignore-scripts
+
+      - name: cargo fmt
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
+
+      - name: cargo build (release)
+        run: cargo build --locked --release
+
+      - name: Smoke test
+        run: node tests/smoke.cjs "${{ matrix.exe }}"
+
+      - name: Install headless Chromium (playwright-core)
+        if: runner.os == 'macOS'
+        run: npx --no-install playwright-core install chromium
+
+      - name: Browser smoke test (software WebGL)
+        if: runner.os == 'macOS'
+        env:
+          ASTRA_TEST_CLIPBOARD: '1'
+        run: node tests/smoke.cjs "${{ matrix.exe }}" --browser
+
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/build-macos.sh
+          test -f dist/PRISM-D-macos.zip
+          unzip -l dist/PRISM-D-macos.zip
+
+      - name: Upload macOS artifact
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: PRISM-D-macos
+          path: dist/PRISM-D-macos.zip
+          if-no-files-found: error
+
+      - name: Stage Windows artifact
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'prism-d-windows'
+          $licenses = Join-Path $stage 'licenses'
+          New-Item -ItemType Directory -Path $licenses -Force | Out-Null
+          Copy-Item -LiteralPath 'target/release/prism-d.exe' -Destination (Join-Path $stage 'PRISM-D.exe')
+          Copy-Item -LiteralPath 'THIRD_PARTY.md' -Destination $stage
+          $notices = @(Get-ChildItem -Path 'licenses' -Filter '*.txt' -File)
+          if ($notices.Count -eq 0) { throw 'licenses/*.txt not found' }
+          $notices | Copy-Item -Destination $licenses
+          Get-ChildItem -Recurse $stage | Select-Object FullName
+
+      - name: Upload Windows artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: PRISM-D-windows
+          path: ${{ runner.temp }}/prism-d-windows
+          if-no-files-found: error
+
+  smoke-intel:
+    name: smoke (macos-15-intel, native x86_64)
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+
+      - name: Install Rust (stable)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Check native architecture
+        run: |
+          uname -m
+          test "$(uname -m)" = "x86_64"
+
+      - name: Install npm dependencies
+        run: npm ci --ignore-scripts
+
+      - name: cargo build (release)
+        run: cargo build --locked --release
+
+      - name: Smoke test
+        run: |
+          file target/release/prism-d
+          node tests/smoke.cjs target/release/prism-d
