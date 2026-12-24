@@ -13,16 +13,8 @@ env:
 
 jobs:
   build:
-    name: build (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            exe: target/release/prism-d
-          - os: windows-latest
-            exe: target/release/prism-d.exe
-    runs-on: ${{ matrix.os }}
+    name: build (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -61,35 +53,15 @@ jobs:
         run: cargo build --locked --release
 
       - name: Smoke test
-        run: node tests/smoke.cjs "${{ matrix.exe }}"
+        run: node tests/smoke.cjs "target/release/prism-d.exe"
 
       - name: Install headless Chromium (playwright-core)
-        if: runner.os == 'macOS'
         run: npx --no-install playwright-core install chromium
 
       - name: Browser smoke test (software WebGL)
-        if: runner.os == 'macOS'
-        env:
-          ASTRA_TEST_CLIPBOARD: '1'
-        run: node tests/smoke.cjs "${{ matrix.exe }}" --browser
-
-      - name: Package macOS app
-        if: runner.os == 'macOS'
-        run: |
-          bash scripts/build-macos.sh
-          test -f dist/PRISM-D-macos.zip
-          unzip -l dist/PRISM-D-macos.zip
-
-      - name: Upload macOS artifact
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: PRISM-D-macos
-          path: dist/PRISM-D-macos.zip
-          if-no-files-found: error
+        run: node tests/smoke.cjs "target/release/prism-d.exe" --browser
 
       - name: Stage Windows artifact
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -104,7 +76,6 @@ jobs:
           Get-ChildItem -Recurse $stage | Select-Object FullName
 
       - name: Upload Windows artifact
-        if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: PRISM-D-windows

@@ -96,7 +96,7 @@ npx --no-install playwright-core install chromium
 node tests/smoke.cjs target/release/prism-d --browser
 ```
 
-テストは一時ディレクトリに作ったサンプルデータで実行します。[GitHub Actions](workflows/build.yml) はプッシュ時、プルリクエスト時、手動実行時にテストとビルドを行い、結果を Actions の成果物として保存します。自動公開の処理はありません。
+テストは一時ディレクトリに作ったサンプルデータで実行します。[GitHub Actions](workflows/build.yml) はプッシュ時、プルリクエスト時、手動実行時にテストと Windows 版のビルドを行い、結果を Actions の成果物として保存します。自動公開の処理はありません。
 
 `--browser` で手元のモデルも試すときは、環境変数 `ASTRA_TEST_FBX` または `ASTRA_TEST_GLB` にファイルの絶対パスを指定します。対応する設定画は `ASTRA_TEST_ART` に指定します。テスト用の作業フォルダにコピーして表示を確認します。
 
