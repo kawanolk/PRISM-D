@@ -36,6 +36,10 @@
 !/review.js
 !/vision.js
 !/vision-worker.js
+!/inspection.js
+!/inspection-render.js
+!/inspection-worker.js
+!/inspection.css
 !/vision.css
 !/groups.js
 !/vendor/

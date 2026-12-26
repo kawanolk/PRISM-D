@@ -127,6 +127,31 @@ function stroke(ctx,{tool,points,width}){
 }
 
 export function setupReview({$,panels,title,toast,request}){
+  const redPen = $('#redPen') || document.getElementById('redPen');
+  if (redPen && !document.getElementById('inspectionOpen')) {
+    const inspectionButton = document.createElement('button');
+    inspectionButton.id = 'inspectionOpen';
+    inspectionButton.type = 'button';
+    inspectionButton.textContent = '検証';
+    inspectionButton.title = '表示中のモデルを検証する画面を開く';
+    inspectionButton.setAttribute('aria-haspopup', 'dialog');
+    let inspectionBusy = false;
+    inspectionButton.addEventListener('click', async () => {
+      if (inspectionBusy) return;
+      inspectionBusy = true;
+      inspectionButton.disabled = true;
+      try {
+        const { openInspection } = await import('./inspection.js');
+        await openInspection(panels);
+      } catch (error) {
+        toast(`検証画面を開けませんでした: ${error?.message || error}`);
+      } finally {
+        inspectionBusy = false;
+        inspectionButton.disabled = false;
+      }
+    });
+    redPen.before(inspectionButton);
+  }
  document.body.insertAdjacentHTML('beforeend',`
  <dialog id="reviewEditor" class="reviewDialog" aria-labelledby="reviewTitle">
   <div class="reviewTools">
