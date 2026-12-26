@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
+const read = (name) => fs.readFileSync(path.join(__dirname, '..', 'web', name), 'utf8');
 const load = (name) => import(`data:text/javascript;base64,${Buffer.from(read(name)).toString('base64')}`);
 const scanModule = load('inspection-scan.js');
 const surfaceModule = load('inspection-surface.js');

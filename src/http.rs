@@ -1,9 +1,10 @@
 use crate::store::Store;
 use anyhow::{anyhow, Context, Result};
+use flate2::read::GzDecoder;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,13 +12,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
+/// A viewer file compressed by build.rs. `size` is its length before compression.
+struct Asset {
+    size: usize,
+    gzip: &'static [u8],
+}
+
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const MAX_IMPORT: u64 = 1 << 30;
 const WORKERS: usize = 8;
 const GRACE: Duration = Duration::from_secs(10);
 // The sha256 source is the Base64 SHA-256 of the single inline importmap text in
-// index.html. Update it whenever that importmap changes; tests/smoke.cjs
+// web/index.html. Update it whenever that importmap changes; tests/smoke.cjs
 // recomputes it from the served HTML.
 const CSP: &str = concat!(
     "default-src 'none'; ",
@@ -200,15 +207,8 @@ fn get(state: &State, req: Request, parts: &[String]) {
         }
         _ => {}
     }
-    if let Some(data) = embedded(&path) {
-        let response = Response::new(
-            StatusCode(200),
-            Vec::new(),
-            Cursor::new(data),
-            Some(data.len()),
-            None,
-        );
-        return send(req, response, mime(&path));
+    if let Some(asset) = embedded(&path) {
+        return send_asset(req, &asset, mime(&path));
     }
     let names: Vec<&str> = parts.iter().map(String::as_str).collect();
     let Some(found) = state.with_store(|s| s.asset(&names)) else {
@@ -340,6 +340,29 @@ fn header(req: &Request, name: &'static str) -> Option<String> {
         .map(|h| h.value.as_str().to_owned())
 }
 
+/// Reads the Accept-Encoding values. An explicit gzip entry overrides `*`, and
+/// a zero or malformed quality refuses the coding.
+fn accepts_gzip<'a>(values: impl Iterator<Item = &'a str>) -> bool {
+    let (mut gzip, mut any) = (None, None);
+    for item in values.flat_map(|value| value.split(',')) {
+        let mut parts = item.split(';');
+        let coding = parts.next().unwrap_or_default().trim();
+        let entry = if coding.eq_ignore_ascii_case("gzip") {
+            &mut gzip
+        } else if coding == "*" {
+            &mut any
+        } else {
+            continue;
+        };
+        let quality = parts
+            .filter_map(|part| part.split_once('='))
+            .find(|(name, _)| name.trim().eq_ignore_ascii_case("q"))
+            .map_or(1.0, |(_, q)| q.trim().parse::<f32>().unwrap_or(0.0));
+        *entry = Some(quality > 0.0);
+    }
+    gzip.or(any).unwrap_or(false)
+}
+
 fn mime(path: &str) -> &'static str {
     let ext = path
         .rsplit_once('.')
@@ -384,6 +407,28 @@ fn status(req: Request, code: u16) {
     )
 }
 
+/// Sends the stored gzip data as is, or decodes it while sending so that the
+/// expanded file is never held in memory.
+fn send_asset(req: Request, asset: &Asset, content_type: &str) {
+    let gzip = accepts_gzip(
+        req.headers()
+            .iter()
+            .filter(|h| h.field.equiv("Accept-Encoding"))
+            .map(|h| h.value.as_str()),
+    );
+    let mut headers = vec![field("Vary", "Accept-Encoding")];
+    if gzip {
+        headers.push(field("Content-Encoding", "gzip"));
+        let size = Some(asset.gzip.len());
+        let response = Response::new(StatusCode(200), headers, asset.gzip, size, None);
+        send(req, response, content_type)
+    } else {
+        let body = GzDecoder::new(asset.gzip);
+        let response = Response::new(StatusCode(200), headers, body, Some(asset.size), None);
+        send(req, response, content_type)
+    }
+}
+
 fn send<R: Read>(req: Request, mut response: Response<R>, content_type: &str) {
     response.add_header(field("Content-Type", content_type));
     for (name, value) in SECURITY {
@@ -394,4 +439,56 @@ fn send<R: Read>(req: Request, mut response: Response<R>, content_type: &str) {
 
 fn field(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("valid header")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negotiates_gzip() {
+        for accepted in [
+            "gzip",
+            "GZIP",
+            "br, gzip;q=0.5",
+            "gzip ; Q=1.0",
+            "*",
+            "*;q=0, gzip",
+        ] {
+            assert!(accepts_gzip([accepted].into_iter()), "{accepted}");
+        }
+        for refused in [
+            "",
+            "identity",
+            "br, deflate",
+            "gzip;q=0",
+            "gzip; q=0.000, *;q=1",
+            "*;q=0",
+            "gzip;q=bad",
+            "gzipped",
+        ] {
+            assert!(!accepts_gzip([refused].into_iter()), "{refused}");
+        }
+        assert!(!accepts_gzip(std::iter::empty()));
+        assert!(accepts_gzip(["br", "gzip"].into_iter()));
+    }
+
+    #[test]
+    fn embedded_assets_decode_to_their_source() {
+        let sources: [(&str, &[u8]); 2] = [
+            ("app.js", include_bytes!("../web/app.js")),
+            ("theme.css", include_bytes!("../web/theme.css")),
+        ];
+        for (path, source) in sources {
+            let asset = embedded(path).expect(path);
+            let mut data = Vec::new();
+            GzDecoder::new(asset.gzip)
+                .read_to_end(&mut data)
+                .expect(path);
+            assert!(data == source, "{path} differs from its source");
+            assert_eq!(asset.size, source.len(), "{path}");
+            assert!(asset.gzip.len() < source.len(), "{path} is not smaller");
+        }
+        assert!(embedded("web/app.js").is_none());
+    }
 }

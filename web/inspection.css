@@ -15,18 +15,19 @@
 
 /* ---------- ダイアログ ---------- */
 #inspection {
-  --bg: #171b26;
-  --panel: #1b1f2c;
-  --raised: #242a3a;
-  --field: #11151f;
-  --line: #343a4b;
-  --line-strong: #4b536a;
-  --text: #eceef9;
-  --muted: #b4bbcf;
-  --mint: #72e2ce;
-  --lavender: #cec1ff;
-  --warning: #ffd08a;
-  --danger: #ffa3ac;
+  /* 色の定義は theme.css。 */
+  --bg: var(--ui-bg);
+  --panel: var(--ui-panel);
+  --raised: var(--ui-raised);
+  --field: var(--ui-field);
+  --line: var(--ui-line);
+  --line-strong: var(--ui-line-strong);
+  --text: var(--ui-text);
+  --muted: var(--ui-muted);
+  --mint: var(--ui-mint);
+  --lavender: var(--ui-violet);
+  --warning: var(--ui-gold);
+  --danger: var(--ui-danger);
 
   width: min(1320px, calc(100vw - 32px));
   max-width: none;

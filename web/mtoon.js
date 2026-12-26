@@ -1,9 +1,10 @@
 // The VRMC_materials_mtoon plugin takes precedence over the unlit fallback.
 // The self-contained local build and its MIT notice are in vendor/three-vrm.
 import * as T from 'three'
-import {MToonMaterialLoaderPlugin} from './vendor/three-vrm/three-vrm.module.js'
 
-export function withMToon(loader){
+// The library is only needed once a GLB or VRM is opened.
+export async function withMToon(loader){
+ const {MToonMaterialLoaderPlugin}=await import('./vendor/three-vrm/three-vrm.module.js')
  return loader.register(parser=>new MToonMaterialLoaderPlugin(parser))
 }
 

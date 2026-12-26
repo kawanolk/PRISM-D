@@ -6,7 +6,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
-const WORKER_PATH = path.join(__dirname, '..', 'inspection-metrics.js');
+const WORKER_PATH = path.join(__dirname, '..', 'web', 'inspection-metrics.js');
 const workerScript = new vm.Script(fs.readFileSync(WORKER_PATH, 'utf8'), {
   filename: WORKER_PATH
 });

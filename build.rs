@@ -1,15 +1,19 @@
-//! Embeds the shared viewer client into the Rust server binary.
+//! Embeds the shared viewer client, gzip-compressed, into the Rust server binary.
 
+use flate2::{write::GzEncoder, Compression};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 
+/// URL paths served by the binary; `source` maps each one to its file.
 const ASSETS: &[&str] = &[
     "index.html",
     "app.js",
     "project.js",
     "groups.js",
+    "loaders.js",
     "mtoon.js",
     "review.js",
     "vision.js",
@@ -32,6 +36,7 @@ const ASSETS: &[&str] = &[
     "node_modules/opencv-for-chrome-extensions/opencv.js",
     "style.css",
     "review.css",
+    "theme.css",
     "vendor/three-vrm/three-vrm.module.js",
     "node_modules/lucide/dist/umd/lucide.min.js",
     "node_modules/three/build/three.module.js",
@@ -54,6 +59,34 @@ const ASSETS: &[&str] = &[
 const CHARSET: &str = "<meta charset=\"utf-8\">";
 const RUNTIME: &str = "<meta name=\"astra-runtime\" content=\"rust\">";
 
+/// The client lives in `web/` but is served from the root. Library paths
+/// (`node_modules/`, `vendor/`) are the same in the repository and the URL.
+fn source(asset: &str) -> String {
+    if asset.contains('/') {
+        asset.to_owned()
+    } else {
+        format!("web/{asset}")
+    }
+}
+
+fn gzip(data: &[u8]) -> io::Result<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(data)?;
+    encoder.finish()
+}
+
+/// Marks the page as served by the Rust server.
+fn mark(html: String) -> String {
+    if html.contains(RUNTIME) {
+        return html;
+    }
+    let at = html
+        .find(CHARSET)
+        .expect("web/index.html must contain <meta charset=\"utf-8\">")
+        + CHARSET.len();
+    format!("{}{}{}", &html[..at], RUNTIME, &html[at..])
+}
+
 fn main() {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
@@ -61,10 +94,11 @@ fn main() {
 
     let mut missing = Vec::new();
     for asset in ASSETS {
-        let path = manifest.join(asset);
+        let file = source(asset);
+        let path = manifest.join(&file);
         println!("cargo:rerun-if-changed={}", path.display());
         if !path.is_file() {
-            missing.push(*asset);
+            missing.push(file);
         }
     }
     if !missing.is_empty() {
@@ -80,33 +114,25 @@ fn main() {
         );
     }
 
-    let html = fs::read_to_string(manifest.join("index.html")).expect("read index.html");
-    let html = if html.contains(RUNTIME) {
-        html
-    } else {
-        let at = html
-            .find(CHARSET)
-            .expect("index.html must contain <meta charset=\"utf-8\">")
-            + CHARSET.len();
-        format!("{}{}{}", &html[..at], RUNTIME, &html[at..])
-    };
-    fs::write(out.join("index.html"), html).expect("write embedded index.html");
-
-    let mut code =
-        String::from("pub fn embedded(path: &str) -> Option<&'static [u8]> {\n    match path {\n");
-    for asset in ASSETS {
+    // `Asset` is defined next to the include! in src/http.rs.
+    let mut code = String::from("fn embedded(path: &str) -> Option<Asset> {\n    match path {\n");
+    for (index, asset) in ASSETS.iter().enumerate() {
+        let file = source(asset);
+        let mut data =
+            fs::read(manifest.join(&file)).unwrap_or_else(|e| panic!("read {file}: {e}"));
         if *asset == "index.html" {
-            code.push_str(
-                "        \"index.html\" => Some(include_bytes!(concat!(env!(\"OUT_DIR\"), \"/index.html\"))),\n",
-            );
-        } else {
-            writeln!(
-                code,
-                "        {:?} => Some(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{}\"))),",
-                asset, asset
-            )
-            .expect("format asset table");
+            let html = String::from_utf8(data).expect("web/index.html must be UTF-8");
+            data = mark(html).into_bytes();
         }
+        let packed = gzip(&data).unwrap_or_else(|e| panic!("compress {file}: {e}"));
+        let name = format!("asset-{index}.gz");
+        fs::write(out.join(&name), packed).unwrap_or_else(|e| panic!("write {name}: {e}"));
+        writeln!(
+            code,
+            "        {asset:?} => Some(Asset {{ size: {}, gzip: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\")) }}),",
+            data.len()
+        )
+        .expect("format asset table");
     }
     code.push_str("        _ => None,\n    }\n}\n");
     fs::write(out.join("assets.rs"), code).expect("write assets.rs");

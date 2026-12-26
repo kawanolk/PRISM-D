@@ -1,14 +1,11 @@
 import * as T from 'three'
-import {project,pref,host,api,onLibraryChange,setupProjects,importFile,rust,persistent,switching} from './project.js'
+import {pref,host,api,onLibraryChange,setupProjects,importFile,persistent,switching} from './project.js'
 import {organizer} from './groups.js'
 import {setupReview} from './review.js'
 import {setupVision} from './vision.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
-import {FBXLoader} from 'three/addons/loaders/FBXLoader.js'
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
-import {withMToon,hasToon,toonLights} from './mtoon.js'
-import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js'
-import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
+import {hasToon,toonLights} from './mtoon.js'
+import {modelParser} from './loaders.js'
 const $=s=>document.querySelector(s),icons=()=>lucide.createIcons(),icon=n=>'<i data-lucide="'+n+'"></i>',esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const types={texture:'テクスチャ',rig_model:'リグ',multiview_to_model:'四面図',uv_unwrap:'UV展開',import_model:'インポート',segment_model:'分割',local:'ローカル'}
 let items=[],files=[],visibleItems=[],active=0,filter='all',linked=true,spin=false,solo=false,copying=false,timeout
@@ -300,7 +297,6 @@ function mirror(p){
  b.cam.position.copy(p.cam.position);b.cam.up.copy(p.cam.up);b.orbit.target.copy(p.orbit.target);b.cam.zoom=p.cam.zoom;b.cam.updateProjectionMatrix();b.orbit.update()
  copying=false
 }
-const draco=new DRACOLoader().setDecoderPath('/node_modules/three/examples/jsm/libs/draco/')
 const modes=[['palette','質感'],['box','形状'],['waypoints','ワイヤー'],['bone','骨格']]
 function release(o){
  const all=new Set()
@@ -353,7 +349,7 @@ class Panel{
  heading(){
  const name=this.el.querySelector('b')
  name.title=name.textContent=title(this.a)
- this.el.querySelector('small').textContent=this.reference?'PNG':this.a.ext||'Tripo'
+ this.el.querySelector('small').textContent=this.reference?'PNG':this.a.ext||(this.a.pic?'画像':'情報のみ')
  }
  mode(j){
  if(!this.root)return
@@ -402,7 +398,9 @@ class Panel{
  if(token!=this.token)return
  if(updating&&bytes.byteLength!==a.size)throw Error('書き込み中')
  const digest=crypto.subtle?.digest('SHA-256',bytes).then(buffer=>Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,'0')).join('')).catch(()=>null)
- let o=a.ext=='FBX'?new FBXLoader(manager).parse(bytes,''):(await withMToon(new GLTFLoader(manager)).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes,'')).scene
+ const parse=await modelParser(a.ext,manager)
+ if(token!=this.token)return
+ const o=await parse(bytes)
  if(token!=this.token){release(o);return}
  const group=new T.Group();group.add(o);if(a.ext=="FBX"&&a.type!="local")group.rotation.y=-Math.PI/2;group.updateMatrixWorld(true)
  let useMToon=false
@@ -699,7 +697,7 @@ $('#open').onclick=()=>$('#file').click()
 $('#file').onchange=e=>{local(e.target.files);e.target.value=''}
 window.ondragover=e=>e.preventDefault();window.ondrop=e=>{
  e.preventDefault()
- if(document.querySelector('dialog[open]')||switching||transferring||selectionSaving||savingAdoption||$('#sync').disabled)return toast('ダイアログを閉じ、保存や切り替えが終わってから追加してください')
+ if(document.querySelector('dialog[open]')||switching||transferring||selectionSaving||savingAdoption)return toast('ダイアログを閉じ、保存や切り替えが終わってから追加してください')
  local(e.dataTransfer.files)
 }
 if(persistent){
@@ -707,14 +705,13 @@ if(persistent){
  $('#open').title='選んだ GLB・FBX を作業フォルダの Models にコピーします'
  $('#localModels').title='この作業の Models にあるファイルを更新順で表示'
 }
-if(rust)$('#sync').hidden=true
 onLibraryChange(()=>scheduleRefresh())
 let refreshTimer,stateTimer,retry=0,reading=false,revision,ready=false
 const localState=$('#localState')
 function scheduleRefresh(delay=250){
  clearTimeout(refreshTimer)
  refreshTimer=setTimeout(async()=>{
-  if(!ready||reading||transferring||$('#sync').disabled||document.querySelector('dialog[open]'))return scheduleRefresh(800)
+  if(!ready||reading||transferring||document.querySelector('dialog[open]'))return scheduleRefresh(800)
   reading=true
   clearTimeout(stateTimer)
   localState.textContent='確認中…'
@@ -805,25 +802,8 @@ $('#save').onclick=async()=>{
  }catch{toast('保存できませんでした')}
  finally{selectionSaving=false}
 }
-$('#sync').onclick=async()=>{
- if(rust)return
- if(project){
-  const dialog=$('#projectSync')
-  dialog.returnValue=''
-  dialog.showModal()
-  await new Promise(done=>dialog.addEventListener('close',done,{once:true}))
-  if(dialog.returnValue!=='sync')return
- }
- const b=$('#sync');b.disabled=true;b.lastChild.textContent='同期中…'
- let stage='sync'
- try{if(!await api('sync'))throw Error();stage='library';await library()
- for(let p of panels){if(p.i&&!repairing)continue;let a=items.find(x=>x.id===p.a?.id);if(a?.url&&!p.missing&&!p.busy&&(!p.root||a.url!==p.a.url))p.load(a)}
- toast('同期完了　Tripo '+items.filter(a=>a.type!='local').length+' 件')}
- catch{toast(stage==='sync'?'同期できませんでした。一部のダウンロード失敗、別の処理によるファイル使用中、または Codex の Tripo ログインが原因の可能性があります。しばらくしてからもう一度お試しください':'同期後にライブラリを更新できませんでした。一部のモデルが取得できていない可能性があります。もう一度同期してください')}
- finally{b.disabled=false;b.lastChild.textContent='Tripo と同期'}
-}
 $('#exit').onclick=async()=>{
- if(transferring||selectionSaving||savingAdoption||$('#sync').disabled)return toast('保存・取り込み・同期の処理中です。完了してから終了してください')
+ if(transferring||selectionSaving||savingAdoption)return toast('保存・取り込みの処理中です。完了してから終了してください')
  const b=$('#exit')
  b.disabled=true
  try{await api('exit')}catch{b.disabled=false;return toast('終了できませんでした。このタブを閉じて PRISM-D を終了してください')}
@@ -832,7 +812,7 @@ $('#exit').onclick=async()=>{
 const startProject=setupProjects({
  $,toast,
  hasTemporaryFiles:()=>files.length||localArt.size,
- canSwitch:()=>ready&&!transferring&&!selectionSaving&&!savingAdoption&&!$('#sync').disabled
+ canSwitch:()=>ready&&!transferring&&!selectionSaving&&!savingAdoption
 })
 function render(){
  for(let p of panels)if(!p.el.hidden&&p.root){

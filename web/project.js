@@ -4,11 +4,10 @@ const current='astraCurrentProject'
 export const project=sessionStorage.getItem(current)??localStorage.getItem(current)??''
 sessionStorage.setItem(current,project)
 // The standalone Rust server marks its pages. Its root library persists
-// imports like a named project, but it has no cloud sync or regeneration.
+// imports like a named project.
 export const rust=document.querySelector('meta[name="astra-runtime"]')?.content==='rust'
 export const persistent=!!project||rust
 export let basePath='',switching=false
-const unsupported=new Set(['sync'])
 export function localPath(rel){
  const sep=basePath.includes('\\')?'\\':'/'
  return basePath.replace(/[\\/]+$/,'')+sep+rel.replaceAll('/',sep)
@@ -39,7 +38,6 @@ function desktop(cmd,input,file){
 }
 
 export async function api(cmd,input=null,file=null){
- if(rust&&unsupported.has(cmd))throw Error('この版では利用できません')
  if(host)return desktop(cmd,input,file)
  const read=cmd==='library'||cmd==='ping'
  const options={cache:'no-store',headers:{...headers}}
@@ -87,7 +85,7 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
  let unavailable=false
  const allowed=()=>{
   if(unavailable||canSwitch())return true
-  toast('保存や同期が終わってから作業を切り替えてください')
+  toast('保存や取り込みが終わってから作業を切り替えてください')
   return false
  }
  function showNew(){

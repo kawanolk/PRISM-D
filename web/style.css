@@ -99,9 +99,9 @@ body:not(.repairing) #views .B .heading b{color:#126b64}
 #toast{max-width:min(92vw,680px);overflow-wrap:anywhere}
 @media(max-width:1250px){header .divider,header>b{display:none}#switchWork{max-width:22vw}}
 @media(max-width:960px){header{padding-inline:10px;gap:5px}header #localState,header>svg{display:none}header button,header #open{padding-inline:7px;gap:5px;font-size:12px}}
-@media(max-width:820px){header strong{display:none}header #newWork svg,header #sync svg,header #open svg{display:none}#switchWork{max-width:25vw}}
+@media(max-width:820px){header strong{display:none}header #newWork svg,header #open svg{display:none}#switchWork{max-width:25vw}}
 @media(max-width:700px){header{padding:0 6px;gap:2px}header button,header #open{font-size:11px;padding-inline:5px}#views .emptyWork{gap:6px}#views .emptyWork b{font-size:14px}#views .emptyWork>svg{width:30px;height:30px}}
-@media(max-width:535px){header #sync,header #localModels{font-size:0;gap:0}header #sync svg,header #localModels svg{display:block}#switchWork{max-width:29vw}#switchWork svg:first-child{display:none}.workDialog{padding:18px}}
+@media(max-width:535px){header #localModels{font-size:0;gap:0}header #localModels svg{display:block}#switchWork{max-width:29vw}#switchWork svg:first-child{display:none}.workDialog{padding:18px}}
 @media(max-width:1100px){header>b,header .divider{display:none}#bar button{padding-inline:6px}}
 @media(max-width:820px){header #newWork{font-size:12px;white-space:nowrap}#bar button{padding-inline:4px}}
 body.repairing #openArt,body.repairing #pinArt,body.repairing #restoreArt{display:none}
