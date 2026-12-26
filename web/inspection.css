@@ -1,0 +1,2017 @@
+/*
+ * 検証画面を初めて開いたときに inspection.js が読み込む。レイヤーの順序は style.css で宣言する。
+ * 頂点比較・履歴、部位拡大、一括検査の画面のスタイルもここにまとめる。
+ */
+@layer inspection {
+/* ---------- 頂点比較・検査履歴（inspection-extra.js） ---------- */
+/* 見出しのボタンには後の #inspection の共通指定を優先させるため、この位置に置く。 */
+#insVertices,
+#insHistory {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 7px;
+  background: var(--ui-raised);
+  color: var(--ui-mint);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#insVertices:hover,
+#insHistory:hover {
+  border-color: var(--ui-mint);
+  background: var(--ui-hover);
+}
+
+#insVertices:focus-visible,
+#insHistory:focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: 2px;
+}
+
+#insHistory[data-problem="true"] {
+  border-color: var(--ui-gold);
+  color: var(--ui-gold);
+}
+
+@media (max-width: 900px) {
+  .ins-head:has(#insVertices) {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  #insVertices,
+  #insHistory {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+}
+
+#inspection-extra {
+  box-sizing: border-box;
+  width: min(1120px, calc(100vw - 24px));
+  max-width: none;
+  height: min(820px, calc(100dvh - 24px));
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 14px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  color-scheme: dark;
+  box-shadow: var(--ui-shadow-l);
+  font: 14px/1.65 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+
+#inspection-extra[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#inspection-extra::backdrop {
+  background: #060b10b8;
+}
+
+#inspection-extra * {
+  box-sizing: border-box;
+}
+
+#inspection-extra .ix-head {
+  position: static;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-chrome);
+}
+
+#inspection-extra h2 {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: 17px;
+}
+
+#inspection-extra h3 {
+  margin: 22px 0 8px;
+  color: var(--ui-mint);
+  font-size: 14px;
+}
+
+#inspection-extra .ix-body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px 24px;
+  overflow: auto;
+}
+
+#inspection-extra .ix-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+#inspection-extra label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#inspection-extra .ix-wide {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+#inspection-extra .ix-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+}
+
+#inspection-extra input:not([type=checkbox]),
+#inspection-extra select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 7px;
+  background: var(--ui-field);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+#inspection-extra input[type=number] {
+  width: 130px;
+}
+
+#inspection-extra input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ui-mint);
+}
+
+#inspection-extra button {
+  min-height: 34px;
+  padding: 5px 13px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 7px;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#inspection-extra button:hover:not(:disabled) {
+  border-color: var(--ui-mint);
+}
+
+#inspection-extra button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+#inspection-extra .ix-primary {
+  border-color: var(--ui-mint);
+  background: var(--ui-mint);
+  color: var(--ui-on-mint);
+  font-weight: 700;
+}
+
+#inspection-extra .ix-danger {
+  border-color: var(--ui-rose-ring);
+  color: var(--ui-rose);
+}
+
+#inspection-extra :is(button, input, select):focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: 2px;
+}
+
+#inspection-extra .ix-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+#inspection-extra .ix-note {
+  margin: 10px 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-warning,
+#inspection-extra .ix-error {
+  margin: 10px 0;
+  padding: 9px 12px;
+  border-left: 4px solid var(--ui-gold);
+  border-radius: 6px;
+  background: #33290f;
+  color: var(--ui-gold);
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-error {
+  border-color: var(--ui-danger);
+  background: #371a1f;
+  color: var(--ui-rose);
+}
+
+#inspection-extra .ix-scroll {
+  max-height: 460px;
+  overflow: auto;
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+}
+
+#inspection-extra table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#inspection-extra th,
+#inspection-extra td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ui-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+#inspection-extra thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+
+#inspection-extra tbody th {
+  min-width: 130px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+#inspection-extra .ix-changed {
+  color: var(--ui-mint);
+  font-weight: 700;
+}
+
+#inspection-extra .ix-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+#inspection-extra .ix-card {
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+  background: var(--ui-panel);
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-card strong {
+  margin: 0;
+  color: var(--ui-mint);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+
+#inspection-extra .ix-card div {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 640px) {
+  #inspection-extra .ix-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- 共通の色 ---------- */
+#inspection,
+#inspection-detail {
+  /* 色の定義は theme.css。 */
+  --bg: var(--ui-bg);
+  --panel: var(--ui-panel);
+  --raised: var(--ui-raised);
+  --field: var(--ui-field);
+  --line: var(--ui-line);
+  --line-strong: var(--ui-line-strong);
+  --text: var(--ui-text);
+  --muted: var(--ui-muted);
+  --mint: var(--ui-mint);
+  --lavender: var(--ui-violet);
+  --warning: var(--ui-gold);
+  --danger: var(--ui-danger);
+}
+
+/* 検査ダイアログ。既存のグローバル指定を打ち消してから、#inspection 内だけで組み立てる。 */
+#inspection,
+#inspection * {
+  all: revert;
+  box-sizing: border-box;
+}
+
+#inspection * {
+  margin: 0;
+}
+
+#inspection [hidden] {
+  display: none !important;
+}
+
+/* ---------- ダイアログ ---------- */
+#inspection {
+  width: min(1320px, calc(100vw - 32px));
+  max-width: none;
+  height: min(920px, calc(100dvh - 32px));
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: dark;
+  accent-color: var(--mint);
+  font: 14px/1.6 'Segoe UI', 'Yu Gothic UI', sans-serif;
+  box-shadow: var(--ui-shadow-l);
+}
+
+#inspection::backdrop {
+  background: #080a12b8;
+}
+
+#inspection .ins-main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ---------- 共通の部品 ---------- */
+#inspection h3 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+#inspection h4 {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+#inspection button {
+  padding: 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#inspection button:hover:not(:disabled) {
+  border-color: var(--lavender);
+  background: var(--ui-hover);
+}
+
+#inspection button.ins-primary {
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--ui-on-mint);
+}
+
+#inspection button.ins-primary:hover:not(:disabled) {
+  border-color: var(--ui-mint-hover);
+  background: var(--ui-mint-hover);
+}
+
+#inspection :disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#inspection fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+#inspection fieldset:disabled {
+  opacity: 1;
+}
+
+#inspection label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#inspection label.ins-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+#inspection input:not([type='checkbox']),
+#inspection select,
+#inspection textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+
+#inspection input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+#inspection input[type='file'] {
+  padding: 5px;
+  font-size: 12px;
+}
+
+#inspection ::file-selector-button {
+  margin-right: 8px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+#inspection textarea {
+  resize: vertical;
+}
+
+#inspection :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+#inspection summary {
+  color: var(--lavender);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#inspection .ins-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#inspection .ins-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---------- 見出しとタブ ---------- */
+#inspection .ins-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 18px;
+  background: var(--ui-chrome);
+}
+
+#inspection .ins-head h2 {
+  flex: none;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+#inspection .ins-names {
+  display: flex;
+  flex: 1;
+  gap: 18px;
+  min-width: 0;
+}
+
+#inspection .ins-names > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#inspection .ins-names dt {
+  flex: none;
+  width: 22px;
+  border-radius: 5px;
+  background: var(--ui-panel-a);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+#inspection .ins-names > div + div dt {
+  background: var(--ui-panel-b);
+}
+
+#inspection .ins-names dd {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#inspection .ins-close {
+  flex: none;
+}
+
+#inspection .ins-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 0 14px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--ui-chrome);
+  scrollbar-width: thin;
+}
+
+#inspection .ins-tabs button {
+  flex: none;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 7px 7px 0 0;
+  background: none;
+  color: var(--muted);
+}
+
+#inspection .ins-tabs button:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text);
+}
+
+#inspection .ins-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--mint);
+  color: var(--mint);
+}
+
+#inspection .ins-tabs button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* ---------- 検査条件 ---------- */
+#inspection .ins-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+#inspection .ins-settings {
+  min-width: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  scrollbar-width: thin;
+}
+
+/* 実行ボタンの固定範囲を、フォーム内から設定欄全体に広げる。 */
+#inspection .ins-settings form {
+  display: contents;
+}
+
+#inspection .ins-group {
+  display: grid;
+  gap: 11px;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+#inspection .ins-group > *,
+#inspection .ins-group > div > * {
+  min-width: 0;
+}
+
+#inspection .ins-group > div {
+  display: grid;
+  gap: 8px;
+}
+
+#inspection .ins-group > .ins-subgroup {
+  gap: 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--lavender);
+}
+
+#inspection .ins-filter-status {
+  color: var(--mint);
+  font-size: 12px;
+}
+
+#inspection .ins-filter-names {
+  max-height: 58px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-filter-choices {
+  display: grid;
+  gap: 4px;
+  max-height: 180px;
+  margin-top: 8px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-filter-choices button {
+  min-width: 0;
+  padding: 5px 8px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#inspection .ins-files {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#inspection .ins-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+#inspection .ins-files span {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-files button {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+#inspection .ins-run {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 0 14px #0006;
+}
+
+#inspection .ins-run button {
+  flex: 1;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+#inspection .ins-run [data-action='cancel'] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+#inspection .ins-saved {
+  padding: 14px 16px;
+}
+
+#inspection .ins-saved > fieldset {
+  display: grid;
+  gap: 11px;
+  margin-top: 12px;
+}
+
+#inspection .ins-import {
+  width: 100%;
+}
+
+/* ---------- 進捗と結果 ---------- */
+#inspection .ins-result {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#inspection .ins-status {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  padding: 11px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+#inspection .ins-status p {
+  min-height: 1.6em;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-status [data-type='warning'] {
+  color: var(--warning);
+}
+
+#inspection .ins-status [data-type='error'] {
+  color: var(--danger);
+}
+
+#inspection progress {
+  width: 100%;
+  height: 8px;
+}
+
+#inspection .ins-output {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 18px 20px 24px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-output > * {
+  flex: none;
+  min-width: 0;
+}
+
+#inspection .ins-guide {
+  display: grid;
+  gap: 14px;
+}
+
+#inspection .ins-guide ol {
+  display: grid;
+  gap: 6px;
+  padding-left: 22px;
+}
+
+#inspection .ins-guide li::marker {
+  color: var(--mint);
+  font-weight: 700;
+}
+
+#inspection .ins-preview {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+#inspection .ins-preview img,
+#inspection .ins-preview canvas {
+  max-width: 100%;
+  max-height: 52dvh;
+  border-radius: 9px;
+  background: #e4e7f0;
+}
+
+#inspection .ins-preview figcaption {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#inspection .ins-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+#inspection .ins-memo {
+  flex: 1 1 280px;
+}
+
+#inspection .ins-summary {
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+
+#inspection .ins-summary dl {
+  display: grid;
+  gap: 5px;
+  max-height: 220px;
+  margin-top: 9px;
+  overflow-y: auto;
+  font-size: 13px;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-summary dl > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 12px;
+}
+
+#inspection .ins-summary dt {
+  color: var(--muted);
+}
+
+#inspection .ins-summary dd {
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-note,
+#inspection .ins-legend {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#inspection .ins-warning {
+  color: var(--warning);
+  font-size: 13px;
+}
+
+#inspection .ins-stale {
+  padding: 9px 13px;
+  border-left: 3px solid var(--warning);
+  border-radius: 5px;
+  background: #342d25;
+  color: var(--warning);
+}
+
+#inspection .ins-empty {
+  padding: 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 9px;
+  color: var(--muted);
+}
+
+/* ---------- 画像の一覧 ---------- */
+#inspection .ins-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+#inspection .ins-frame {
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+#inspection .ins-frame > header > h4 {
+  margin-right: auto;
+}
+
+#inspection .ins-frame > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+#inspection .ins-cells {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 1), minmax(160px, 1fr));
+  gap: 10px;
+  padding: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-cells figure {
+  min-width: 0;
+}
+
+#inspection .ins-cells button.ins-image {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: #e4e7f0;
+  cursor: zoom-in;
+}
+
+#inspection .ins-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+#inspection .ins-cells figcaption {
+  display: grid;
+  gap: 3px;
+  margin-top: 7px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-cells figcaption strong {
+  font-size: 13px;
+}
+
+#inspection .ins-cells figcaption p {
+  font-size: 12px;
+}
+
+/* ---------- 数値と表 ---------- */
+#inspection .ins-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 6px;
+}
+
+#inspection .ins-metrics > div {
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--raised);
+}
+
+#inspection .ins-metrics dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#inspection .ins-metrics dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-table-switch,
+#inspection .ins-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#inspection .ins-table-switch button[aria-pressed="true"] {
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--ui-on-mint);
+}
+
+#inspection .ins-row-actions button {
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box {
+  min-width: 0;
+}
+
+#inspection .ins-table-wrap {
+  max-height: 65dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#inspection .ins-table caption {
+  padding: 10px 12px;
+  color: var(--lavender);
+  font-weight: 600;
+  text-align: left;
+}
+
+#inspection .ins-table th,
+#inspection .ins-table td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+#inspection .ins-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#inspection .ins-table tbody th {
+  min-width: 130px;
+  max-width: 220px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-table-box .ins-table {
+  font-size: 12px;
+}
+
+#inspection .ins-table-box .ins-table th,
+#inspection .ins-table-box .ins-table td {
+  padding: 6px 4px;
+}
+
+#inspection .ins-table-box .ins-table td {
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box .ins-table thead th {
+  min-width: 60px;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+#inspection .ins-table-box .ins-table thead th:last-child {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box .ins-table tbody th {
+  min-width: 156px;
+}
+
+#inspection .ins-table-box .ins-table td button {
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box .ins-samples ul {
+  white-space: normal;
+}
+
+#inspection .ins-table tbody tr:hover {
+  background: #202637;
+}
+
+#inspection .ins-samples ul {
+  max-height: 160px;
+  margin-top: 5px;
+  padding-left: 18px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 150px;
+}
+
+#inspection .ins-bar {
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+#inspection .ins-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--mint);
+}
+
+/* ---------- 画像の拡大表示 ---------- */
+#inspection .ins-viewer {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+#inspection .ins-viewer > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ui-chrome);
+}
+
+#inspection .ins-viewer h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-viewer > header button {
+  flex: none;
+}
+
+#inspection .ins-viewer-image {
+  position: relative;
+  flex: 1 0 180px;
+  background: #0f121b;
+}
+
+#inspection .ins-viewer-image > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  object-fit: contain;
+}
+
+#inspection .ins-viewer-info {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  max-height: 28dvh;
+  padding: 10px 18px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-viewer-info:empty {
+  display: none;
+}
+
+#inspection .ins-viewer > footer {
+  flex: none;
+  justify-content: center;
+  padding: 11px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+/* ---------- 狭い画面 ---------- */
+@media (max-width: 860px) {
+  #inspection {
+    width: calc(100vw - 12px);
+    height: calc(100dvh - 12px);
+    border-radius: 10px;
+  }
+
+  #inspection .ins-head {
+    gap: 12px;
+    padding: 9px 12px;
+  }
+
+  #inspection .ins-tabs {
+    padding: 0 6px;
+  }
+
+  /* 全体を一続きでスクロールし、結果の閲覧中も実行と中止を固定表示する。 */
+  #inspection .ins-body {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  #inspection .ins-settings {
+    display: contents;
+  }
+
+  #inspection .ins-body > .ins-result,
+  #inspection .ins-fields,
+  #inspection .ins-run,
+  #inspection .ins-saved {
+    flex: none;
+  }
+
+  #inspection .ins-saved {
+    border-bottom: 1px solid var(--line);
+  }
+
+  #inspection .ins-status {
+    padding: 10px 14px;
+  }
+
+  #inspection .ins-output {
+    flex: none;
+    padding: 14px;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 520px) {
+  #inspection .ins-names {
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  #inspection .ins-frame {
+    padding: 9px;
+  }
+
+  #inspection .ins-summary dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+/* ---------- 高さの低い画面 ---------- */
+@media (max-height: 600px) {
+  #inspection {
+    height: calc(100dvh - 12px);
+  }
+
+  #inspection .ins-head,
+  #inspection .ins-viewer > header,
+  #inspection .ins-viewer > footer {
+    padding-block: 6px;
+  }
+
+  #inspection .ins-tabs button {
+    padding-block: 5px;
+  }
+
+  #inspection .ins-run,
+  #inspection .ins-status {
+    padding-block: 7px;
+  }
+
+  #inspection .ins-run button {
+    padding-block: 6px;
+  }
+}
+
+/* ---------- 部位拡大・輪郭解析（inspection-detail.js） ---------- */
+/* 全体のリセットはせず、共通の要素指定のうち合わないものだけを上書きする。 */
+#inspection-detail {
+  box-sizing: border-box;
+  width: min(1240px, 96vw);
+  max-width: none;
+  height: 94vh;
+  height: 94dvh;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: dark;
+  font: 14px/1.6 system-ui, sans-serif;
+  box-shadow: var(--ui-shadow-l);
+}
+
+#inspection-detail[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#inspection-detail::backdrop {
+  background: #05080bcc;
+}
+
+#inspection-detail * {
+  box-sizing: border-box;
+}
+
+#inspection-detail [hidden] {
+  display: none !important;
+}
+
+#inspection-detail :is(header, footer) {
+  position: static;
+  inset: auto;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 12px 18px;
+  overflow: visible;
+  background: var(--ui-chrome);
+  color: var(--text);
+}
+
+#inspection-detail header {
+  border-bottom: 1px solid var(--line);
+}
+
+#inspection-detail footer {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+
+#inspection-detail h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail h3 {
+  margin: 0 0 8px;
+  color: var(--mint);
+  font-size: 14px;
+}
+
+/* 同じ枠の中で続く見出しは、前の操作欄から離す。 */
+#inspection-detail fieldset > .row + h3 {
+  margin-top: 18px;
+}
+
+#inspection-detail .body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px;
+  overflow: auto;
+}
+
+#inspection-detail :is(section, fieldset) {
+  position: static;
+  display: block;
+  container-type: normal;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0 0 16px;
+  padding: 14px;
+  overflow: visible;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+#inspection-detail p {
+  margin: 6px 0;
+  color: inherit;
+}
+
+#inspection-detail :is(li, span) {
+  color: inherit;
+}
+
+#inspection-detail .note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#inspection-detail .warn {
+  color: var(--warning);
+}
+
+#inspection-detail .status {
+  flex: 1;
+  min-width: 180px;
+  max-height: 4.8em;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail .status.error {
+  color: var(--danger);
+}
+
+#inspection-detail :is(.pair, .zoom) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+#inspection-detail figure {
+  min-width: 0;
+  margin: 0;
+}
+
+#inspection-detail figcaption {
+  margin: 0 0 4px;
+  padding: 0;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #fff;
+}
+
+#inspection-detail .pair canvas {
+  max-width: 512px;
+  margin: 0 auto;
+  cursor: crosshair;
+}
+
+#inspection-detail [data-r='pickA'] {
+  touch-action: none;
+}
+
+#inspection-detail .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+#inspection-detail label {
+  display: grid;
+  gap: 3px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#inspection-detail label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+}
+
+#inspection-detail input,
+#inspection-detail select,
+#inspection-detail button {
+  width: auto;
+  height: auto;
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+
+#inspection-detail input[type='number'] {
+  width: 92px;
+}
+
+#inspection-detail input[type='file'] {
+  max-width: 270px;
+}
+
+#inspection-detail input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  accent-color: var(--mint);
+}
+
+#inspection-detail select {
+  max-width: 100%;
+}
+
+#inspection-detail button {
+  background: var(--raised);
+  cursor: pointer;
+}
+
+#inspection-detail button:hover:not(:disabled) {
+  border-color: var(--mint);
+}
+
+#inspection-detail button.primary {
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--ui-on-mint);
+  font-weight: 700;
+}
+
+#inspection-detail :disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+#inspection-detail :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+#inspection-detail dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+#inspection-detail dl div {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--field);
+}
+
+#inspection-detail dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#inspection-detail dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0;
+  padding: 0;
+  color: var(--text);
+  list-style: none;
+}
+
+#inspection-detail li {
+  margin: 0;
+  padding: 0;
+}
+
+#inspection-detail .hits {
+  max-height: 220px;
+  overflow: auto;
+}
+
+#inspection-detail .swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+
+@media (max-width: 560px) {
+  #inspection-detail :is(.pair, .zoom) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #inspection-detail .body {
+    padding: 10px;
+  }
+
+  #inspection-detail :is(header, footer) {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  #inspection-detail .status {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-height: 3.2em;
+  }
+}
+
+/* ---------- 一括検査（inspection-desk.js） ---------- */
+#insSuite,
+#insSuite * {
+  all: revert;
+  box-sizing: border-box;
+}
+
+#insSuite {
+  color-scheme: dark;
+  width: 96vw;
+  height: 94vh;
+  max-width: 1800px;
+  max-height: none;
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  overflow: hidden;
+  font: 14px/1.5 "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+}
+
+#insSuite[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+#insSuite::backdrop {
+  background: rgb(3 6 12 / 75%);
+}
+
+#insSuite [hidden] {
+  display: none !important;
+}
+
+#insSuite button,
+#insSuite input,
+#insSuite select,
+#insSuite textarea {
+  font: inherit;
+  color: var(--ui-text);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 5px;
+  padding: 5px 9px;
+  min-height: 32px;
+}
+
+#insSuite button {
+  cursor: pointer;
+}
+
+#insSuite button:hover:not(:disabled) {
+  border-color: var(--ui-mint);
+}
+
+#insSuite button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+#insSuite :focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: 1px;
+}
+
+#insSuite button.main {
+  background: var(--ui-mint);
+  border-color: var(--ui-mint);
+  color: var(--ui-on-mint);
+  font-weight: 700;
+}
+
+#insSuite .bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 9px 12px;
+  background: var(--ui-chrome);
+}
+
+#insSuite .bar h2 {
+  font-size: 16px;
+  margin: 0 8px 0 0;
+}
+
+#insSuite .push {
+  margin-left: auto;
+}
+
+#insSuite .cols {
+  display: grid;
+  grid-template-columns: 230px minmax(320px, 420px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+#insSuite .pane {
+  overflow: auto;
+  padding: 12px;
+  border-right: 1px solid var(--ui-line);
+  min-width: 0;
+}
+
+#insSuite h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+
+#insSuite .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0;
+}
+
+#insSuite ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+#insSuite .step {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+#insSuite .step[aria-current=true] {
+  border-color: var(--ui-mint);
+  background: var(--ui-mint-fill);
+}
+
+#insSuite .step.bad::after {
+  content: " 要確認";
+  color: var(--ui-gold);
+  font-size: 12px;
+}
+
+#insSuite fieldset {
+  border: 0;
+  border-top: 1px solid var(--ui-line);
+  margin: 0 0 12px;
+  padding: 8px 0 0;
+  min-width: 0;
+}
+
+#insSuite legend {
+  padding: 0 8px 0 0;
+  color: var(--ui-mint);
+  font-weight: 700;
+}
+
+#insSuite .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 9px;
+}
+
+#insSuite .field {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  min-width: 0;
+}
+
+#insSuite .field.wide {
+  grid-column: 1 / -1;
+}
+
+#insSuite .field input:not([type=checkbox]),
+#insSuite .field select,
+#insSuite .field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+#insSuite .name,
+#insSuite .muted {
+  color: var(--ui-muted);
+  font-size: 12.5px;
+}
+
+#insSuite .checks,
+#insSuite .vector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+#insSuite .checks label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+
+#insSuite input[type=checkbox] {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ui-mint);
+}
+
+#insSuite .vector label {
+  flex: 1 1 60px;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+#insSuite .error {
+  color: var(--ui-danger);
+  font-size: 12.5px;
+}
+
+#insSuite .error.note,
+#insSuite .warn {
+  color: var(--ui-gold);
+}
+
+#insSuite .error:empty {
+  display: none;
+}
+
+#insSuite .ref {
+  border-top: 1px solid var(--ui-line);
+  margin-top: 14px;
+  padding-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+#insSuite .ref input {
+  width: 100%;
+}
+
+#insSuite .ref img {
+  max-width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+  justify-self: start;
+}
+
+#insSuite .result {
+  border-top: 1px solid var(--ui-line);
+  padding: 12px 0;
+}
+
+#insSuite .shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+#insSuite .shot {
+  padding: 4px;
+  display: grid;
+  gap: 3px;
+  cursor: zoom-in;
+}
+
+#insSuite .shot img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+#insSuite .scroll {
+  overflow: auto;
+  max-height: 360px;
+  margin: 8px 0;
+}
+
+#insSuite table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+#insSuite th,
+#insSuite td {
+  border-bottom: 1px solid var(--ui-line);
+  padding: 4px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+#insSuite pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 Consolas, monospace;
+}
+
+#insSuite progress {
+  width: 180px;
+  accent-color: var(--ui-mint);
+}
+
+#insSuite [role=status][data-error=true] {
+  color: var(--ui-danger);
+}
+
+#insSuite dialog {
+  color: var(--ui-text);
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  padding: 16px;
+  max-width: 94vw;
+}
+
+#insSuite dialog::backdrop {
+  background: rgb(3 6 12 / 80%);
+}
+
+#insSuite .zoom {
+  width: 94vw;
+  height: 92vh;
+}
+
+#insSuite .zoom[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+}
+
+#insSuite .zoom .view {
+  overflow: auto;
+}
+
+#insSuite .zoom img {
+  display: block;
+  margin: auto;
+}
+
+#insSuite .zoom img.fit {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 1100px) {
+  #insSuite .cols {
+    grid-template-columns: 220px minmax(0, 1fr);
+    overflow: auto;
+  }
+
+  #insSuite .pane {
+    overflow: visible;
+  }
+
+  #insSuite .pane.results {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--ui-line);
+  }
+}
+
+@media (max-width: 680px) {
+  #insSuite .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+}

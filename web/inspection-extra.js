@@ -13,7 +13,6 @@
 
 const HISTORY_LIMIT = 40;
 const METRIC_LIMIT = 400;
-const STYLE_ID = 'inspection-extra-style';
 const TRUNCATED_LABEL = '打ち切り（あり＝1）';
 const REFERENCE_LABEL = '比較先B';
 
@@ -69,89 +68,8 @@ const SKIPPED_OBJECTS = new Set(['point', 'other', 'sample', 'view', 'imageSize'
 const COUNTED_ARRAYS = new Set(['turns', 'gaps', 'doubles']);
 const UNSAFE_KEYS = new Set(['constructor', 'prototype', '__proto__']);
 
-const CSS = `
-#insVertices, #insHistory {
-  flex: 0 0 auto; padding: 5px 10px; border: 1px solid #3b5568; border-radius: 7px;
-  background: #1b2a36; color: #a9e8f5; font: inherit; font-size: 12px; line-height: 1.4;
-  white-space: nowrap; cursor: pointer;
-}
-#insVertices:hover, #insHistory:hover { border-color: #4fd1e8; background: #223746; }
-#insVertices:focus-visible, #insHistory:focus-visible { outline: 2px solid #4fd1e8; outline-offset: 2px; }
-#insHistory[data-problem="true"] { border-color: #d9a441; color: #ffd98a; }
-@media (max-width: 900px) {
-  .ins-head:has(#insVertices) { flex-wrap: wrap; row-gap: 6px; }
-  #insVertices, #insHistory { padding: 4px 7px; font-size: 11px; }
-}
-#inspection-extra {
-  box-sizing: border-box; width: min(1120px, calc(100vw - 24px)); max-width: none;
-  height: min(820px, calc(100dvh - 24px)); max-height: none; margin: auto; padding: 0;
-  overflow: hidden; border: 1px solid #34495a; border-radius: 14px; background: #111a22;
-  color: #dfe9f0; color-scheme: dark; box-shadow: 0 24px 80px #000a;
-  font: 14px/1.65 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
-}
-#inspection-extra[open] { display: flex; flex-direction: column; }
-#inspection-extra::backdrop { background: #060b10b8; }
-#inspection-extra * { box-sizing: border-box; }
-#inspection-extra .ix-head {
-  position: static; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px;
-  width: auto; height: auto; min-height: 0; margin: 0;
-  padding: 12px 18px; border-bottom: 1px solid #293a48; background: #16222c;
-}
-#inspection-extra h2 { margin: 0; color: #f2f8fb; font-size: 17px; }
-#inspection-extra h3 { margin: 22px 0 8px; color: #8fe3f3; font-size: 14px; }
-#inspection-extra .ix-body { flex: 1; min-height: 0; padding: 16px 18px 24px; overflow: auto; }
-#inspection-extra .ix-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-#inspection-extra label {
-  display: grid; gap: 4px; margin: 0; padding: 0; color: #a9bccb; font-size: 12px; line-height: 1.5;
-}
-#inspection-extra .ix-wide { flex: 1 1 260px; min-width: 0; }
-#inspection-extra .ix-check { display: flex; align-items: center; gap: 7px; min-height: 36px; }
-#inspection-extra input:not([type=checkbox]), #inspection-extra select {
-  width: 100%; min-height: 36px; padding: 6px 9px; border: 1px solid #3a4f60; border-radius: 7px;
-  background: #0c141b; color: #edf5f9; font: inherit; font-size: 13px;
-}
-#inspection-extra input[type=number] { width: 130px; }
-#inspection-extra input[type=checkbox] { width: 16px; height: 16px; accent-color: #4fd1e8; }
-#inspection-extra button {
-  min-height: 34px; padding: 5px 13px; border: 1px solid #3a5264; border-radius: 7px;
-  background: #1d2d39; color: #dcebf3; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
-}
-#inspection-extra button:hover:not(:disabled) { border-color: #4fd1e8; }
-#inspection-extra button:disabled { opacity: .45; cursor: default; }
-#inspection-extra .ix-primary { border-color: #4fd1e8; background: #4fd1e8; color: #06222a; font-weight: 700; }
-#inspection-extra .ix-danger { border-color: #8a4a50; color: #ffb9bd; }
-#inspection-extra :is(button, input, select):focus-visible { outline: 2px solid #4fd1e8; outline-offset: 2px; }
-#inspection-extra .ix-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-#inspection-extra .ix-note { margin: 10px 0; color: #9fb2c1; font-size: 12px; overflow-wrap: anywhere; }
-#inspection-extra .ix-warning, #inspection-extra .ix-error {
-  margin: 10px 0; padding: 9px 12px; border-left: 4px solid #e0a93f; border-radius: 6px;
-  background: #33290f; color: #ffe0a0; overflow-wrap: anywhere;
-}
-#inspection-extra .ix-error { border-color: #e5626b; background: #371a1f; color: #ffc6ca; }
-#inspection-extra .ix-scroll { max-height: 460px; overflow: auto; border: 1px solid #2a3c4a; border-radius: 9px; }
-#inspection-extra table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-#inspection-extra th, #inspection-extra td {
-  padding: 7px 10px; border-bottom: 1px solid #233340; text-align: left; vertical-align: top;
-}
-#inspection-extra thead th {
-  position: sticky; top: 0; z-index: 1; background: #1a2833; color: #a9dfeb; white-space: nowrap;
-}
-#inspection-extra tbody th { min-width: 130px; font-weight: 500; overflow-wrap: anywhere; }
-#inspection-extra .ix-num { text-align: right; white-space: nowrap; }
-#inspection-extra .ix-changed { color: #7fe7f8; font-weight: 700; }
-#inspection-extra .ix-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
-#inspection-extra .ix-card {
-  min-width: 0; padding: 11px 13px; border: 1px solid #2c4050; border-radius: 9px;
-  background: #16212a; overflow-wrap: anywhere;
-}
-#inspection-extra .ix-card strong {
-  margin: 0; color: #8fe3f3; font-size: 13px; font-weight: 700; line-height: 1.5; letter-spacing: normal;
-}
-#inspection-extra .ix-card div { font-size: 12px; line-height: 1.6; }
-@media (max-width: 640px) { #inspection-extra .ix-cards { grid-template-columns: 1fr; } }
-`;
-
 /* ---------- 表示の部品 ---------- */
+// スタイルは inspection.css にある。検証画面を開くときに inspection.js が読み込む。
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -846,10 +764,6 @@ function createStore(projectKey, report) {
 /* ---------- 本体 ---------- */
 
 export function installExtras(host, api) {
-  if (!document.getElementById(STYLE_ID)) {
-    document.head.append(el('style', {id: STYLE_ID, text: CSS}));
-  }
-
   const verticesButton = button('頂点比較', () => openVertices());
   verticesButton.id = 'insVertices';
   const historyButton = button('履歴', () => openHistory());

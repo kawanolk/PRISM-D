@@ -118,7 +118,7 @@ async function stopServer(server) {
 // ---- 通信の隔離と制作画面の差し替え ----
 
 function readClientFiles() {
-  const root = path.resolve(__dirname, '..');
+  const root = path.resolve(__dirname, '..', 'web');
   const files = new Map();
   for (const entry of fs.readdirSync(root, {withFileTypes: true})) {
     if (entry.isFile() && MIME[path.extname(entry.name)]) {

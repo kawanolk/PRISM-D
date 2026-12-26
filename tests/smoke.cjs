@@ -21,6 +21,12 @@ const WASM='/node_modules/three/examples/jsm/libs/draco/draco_decoder.wasm'
 const IMPORTMAP_SHA256='Ar1XcaSDZhGpWRo8pPhhJ5uS97Bw32zSk5BeRXOL6N4='
 const CSP=["default-src 'none'",`script-src 'self' 'sha256-${IMPORTMAP_SHA256}' 'wasm-unsafe-eval'`,"style-src 'self' 'unsafe-inline'","img-src 'self' blob: data:","connect-src 'self' blob: data:","worker-src 'self' blob:","font-src 'self'","frame-ancestors 'none'","base-uri 'none'","object-src 'none'","form-action 'self'"].join('; ')
 const SECURITY=[['cache-control','no-store'],['x-content-type-options','nosniff'],['x-frame-options','DENY'],['content-security-policy',CSP],['referrer-policy','no-referrer'],['cross-origin-resource-policy','same-origin']]
+const ROOT=path.join(__dirname,'..')
+const JSM='/node_modules/three/examples/jsm/'
+const FBX_MODULES=[JSM+'loaders/FBXLoader.js']
+const GLTF_MODULES=[JSM+'loaders/GLTFLoader.js',JSM+'loaders/DRACOLoader.js',JSM+'libs/meshopt_decoder.module.js','/vendor/three-vrm/three-vrm.module.js']
+// A header without any objects. The server stores it, but it has nothing to show.
+const EMPTY_FBX=Buffer.concat([Buffer.from('Kaydara FBX Binary  \0','latin1'),Buffer.from([0x1a,0,0xe8,0x1c,0,0]),Buffer.alloc(32)])
 const nfc=s=>String(s).normalize('NFC')
 const WAIT=30000
 const PNG_SIG=Buffer.from([137,80,78,71,13,10,26,10])
@@ -136,15 +142,27 @@ function raw(base,method,route,headers,body){
  const port=new URL(base).port
  return new Promise((resolve,reject)=>{
   const req=http.request({host:'127.0.0.1',port,method,path:route,headers,timeout:WAIT},res=>{
-   let data=''
-   res.setEncoding('utf8')
-   res.on('data',d=>data+=d)
-   res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:data}))
+   const chunks=[]
+   res.on('data',d=>chunks.push(d))
+   res.on('end',()=>{const bytes=Buffer.concat(chunks);resolve({status:res.statusCode,headers:res.headers,bytes,body:bytes.toString('utf8')})})
+   res.on('error',reject)
   })
   req.on('timeout',()=>req.destroy(Error('timeout: raw '+route)))
   req.on('error',reject)
   req.end(body)
  })
+}
+
+// Top-level statements other than @layer. Such rules would beat every layer.
+function unlayered(css){
+ let depth=0,top=''
+ for(const ch of css.replace(/\/\*[\s\S]*?\*\//g,'')){
+  if(ch==='{')depth++
+  else if(ch==='}'){depth--;assert(depth>=0,'unbalanced } in CSS');if(!depth)top+=';'}
+  else if(!depth)top+=ch
+ }
+ assert.equal(depth,0,'unbalanced { in CSS')
+ return top.split(';').map(s=>s.trim()).filter(s=>s&&!s.startsWith('@layer '))
 }
 
 async function checkClient(c,base){
@@ -174,11 +192,23 @@ async function checkClient(c,base){
  assert.match(app.headers.get('content-type')||'',/javascript/)
  const appText=await app.text()
  assert.doesNotMatch(appText,/\bimport\b[^;'"]*["']\s*https?:\/\//,'remote import')
- for(const asset of ['/vision.js','/vision-worker.js','/vision.css','/node_modules/opencv-for-chrome-extensions/opencv.js','/node_modules/lucide/dist/umd/lucide.min.js']){
+ assert.doesNotMatch(html+appText,/projectSync|["'#]sync["']|Tripo/,'cloud sync removed')
+ const cloud=await c.post('/sync')
+ await cloud.arrayBuffer()
+ assert.equal(cloud.status,404,'no cloud sync endpoint')
+ const sheets=[...html.matchAll(/<link\b[^>]*\brel=["']stylesheet["'][^>]*\bhref=["']([^"']+)["']/gi)].map(m=>new URL(m[1],base).pathname)
+ assert.equal(sheets.at(-1),'/theme.css','theme is the last stylesheet')
+ const nested=await c.get('/web/app.js')
+ await nested.arrayBuffer()
+ assert.equal(nested.status,404,'client is served from the root only')
+ for(const asset of [...sheets,'/inspection.css','/vision.js','/vision-worker.js','/vendor/three-vrm/three-vrm.module.js','/node_modules/opencv-for-chrome-extensions/opencv.js','/node_modules/lucide/dist/umd/lucide.min.js']){
   const res=await c.get(asset)
   assert.equal(res.status,200,`${asset} served`)
   assert.match(res.headers.get('content-type')||'',asset.endsWith('.css')?/text\/css/:/javascript/,`${asset} content-type`)
-  assert((await res.arrayBuffer()).byteLength>0,`${asset} nonempty`)
+  const text=await res.text()
+  assert(text.length>0,`${asset} nonempty`)
+  if(asset.endsWith('.css'))assert.deepEqual(unlayered(text),[],`${asset} has rules outside a cascade layer`)
+  if(asset===sheets[0])assert.match(text.replace(/\/\*[\s\S]*?\*\//g,''),/^\s*@layer tokens, base, layout, theme, vision, inspection;/,'layer order comes first')
  }
  const wasm=await c.get(WASM)
  assert.equal(wasm.status,200,'wasm served')
@@ -187,6 +217,40 @@ async function checkClient(c,base){
  const ping=await c.get('/ping')
  assert.equal(ping.status,200,'ping')
  await ping.json()
+}
+
+// http.request neither adds Accept-Encoding nor decodes the response.
+async function checkEncoding(base){
+ const table=/const ASSETS[^=]*= &\[([\s\S]*?)\];/.exec(fs.readFileSync(path.join(ROOT,'build.rs'),'utf8'))
+ const assets=[...table[1].matchAll(/"([^"]+)"/g)].map(m=>m[1])
+ assert(assets.includes('app.js')&&assets.includes(WASM.slice(1)),'asset table')
+ for(const asset of assets){
+  const plain=await raw(base,'GET','/'+asset,{})
+  const packed=await raw(base,'GET','/'+asset,{'accept-encoding':'gzip, deflate, br'})
+  for(const r of [plain,packed]){
+   assert.equal(r.status,200,asset)
+   assert.equal(r.headers.vary,'Accept-Encoding',asset+' vary')
+   for(const [k,v] of SECURITY)assert.equal(r.headers[k],v,asset+' header '+k)
+  }
+  assert.equal(plain.headers['content-encoding'],undefined,asset+' identity')
+  assert.equal(packed.headers['content-encoding'],'gzip',asset+' gzip')
+  assert.equal(packed.headers['content-type'],plain.headers['content-type'],asset+' content-type')
+  assert(packed.bytes.length<plain.bytes.length,asset+' compressed')
+  assert(zlib.gunzipSync(packed.bytes).equals(plain.bytes),asset+' same bytes')
+  // The build adds the runtime marker to index.html.
+  if(asset!=='index.html')assert(plain.bytes.equals(fs.readFileSync(path.join(ROOT,asset.includes('/')?'':'web',asset))),asset+' matches its source')
+ }
+ for(const [accept,encoding] of [['identity'],['br'],['gzip;q=0'],['gzip; q=0.000, *;q=1'],['*;q=0'],['*','gzip'],['br;q=1, GZIP;q=0.5','gzip']]){
+  const r=await raw(base,'GET','/app.js',{'accept-encoding':accept})
+  assert.equal(r.status,200,accept)
+  assert.equal(r.headers['content-encoding'],encoding,'Accept-Encoding: '+accept)
+ }
+ const head=await raw(base,'HEAD','/app.js',{'accept-encoding':'gzip'})
+ assert.equal(head.status,200,'HEAD')
+ assert.equal(head.headers['content-encoding'],'gzip','HEAD encoding')
+ assert.equal(head.bytes.length,0,'HEAD body')
+ const ping=await raw(base,'GET','/ping',{'accept-encoding':'gzip'})
+ assert.equal(ping.headers['content-encoding'],undefined,'API responses are not compressed')
 }
 
 async function checkGuards(base,dataDir){
@@ -372,7 +436,7 @@ async function checkProjects(base,dataDir){
  const missingValue=missingInfo.ok?await missingInfo.json():null
  assert(!missingValue?.path,'missing project info path '+JSON.stringify(missingValue))
 
- const fbx=Buffer.concat([Buffer.from('Kaydara FBX Binary  \0','latin1'),Buffer.from([0x1a,0,0xe8,0x1c,0,0]),Buffer.alloc(32)])
+ const fbx=EMPTY_FBX
  const fbxImport=await c.upload('スモーク 軽量.FbX',fbx)
  assert(fbxImport?.name&&/\.fbx$/i.test(fbxImport.name),'fbx import '+JSON.stringify(fbxImport))
  assert.deepEqual(fs.readFileSync(path.join(models,fbxImport.name)),fbx,'fbx stored')
@@ -477,6 +541,9 @@ async function checkBrowser(base,dataDir){
   const screens=process.env.ASTRA_TEST_SCREENS
   const shot=async n=>{if(!screens)return;fs.mkdirSync(screens,{recursive:true});await p.screenshot({path:path.join(screens,n)})}
   p.on('pageerror',e=>errors.push(String(e)))
+  const requested=new Set()
+  p.on('request',r=>requested.add(new URL(r.url()).pathname))
+  const loaded=modules=>modules.filter(m=>requested.has(m))
   const csp=[]
   await p.exposeFunction('astraSmokeCsp',d=>{csp.push(String(d))})
   await p.addInitScript(()=>{addEventListener('securitypolicyviolation',e=>{try{window.astraSmokeCsp(e.effectiveDirective||e.violatedDirective)}catch{}},true)})
@@ -500,7 +567,20 @@ async function checkBrowser(base,dataDir){
   assert.equal(await p.locator('.A canvas:visible').count(),0,'blank root with malformed preferences')
   assert.deepEqual(errors,[],'malformed preferences page errors')
   await shot('astra-01-initial-blank.png')
-  assert(!(await p.locator('#sync').isVisible()),'sync hidden')
+  assert.equal(await p.locator('#sync,#projectSync').count(),0,'cloud sync removed')
+  assert(await p.locator('#localState').isVisible(),'local folder sync kept')
+  const css=(selector,name)=>p.locator(selector).evaluate((e,n)=>getComputedStyle(e)[n],name)
+  assert.equal(await css('#bulk','display'),'none','hidden wins over the layout layer')
+  assert.equal(await css('#assign','opacity'),'0.45','disabled state kept under the theme layer')
+  assert.equal(await css('#open','backgroundColor'),'rgb(107, 82, 212)','theme layer applied')
+  assert(requested.has('/loaders.js'),'requests recorded')
+  assert.deepEqual(loaded([...FBX_MODULES,...GLTF_MODULES]),[],'no model loader at startup')
+  await p.setInputFiles('#file',{name:'空.fbx',mimeType:'application/octet-stream',buffer:EMPTY_FBX})
+  await p.waitForFunction(()=>document.querySelector('.A .stats')?.textContent.includes('3D読込失敗'))
+  assert.deepEqual(loaded(FBX_MODULES),FBX_MODULES,'FBX loader on demand')
+  assert.deepEqual(loaded(GLTF_MODULES),[],'FBX does not load the GLB modules')
+  assert.deepEqual(errors,[],'unreadable FBX is handled')
+  requested.clear()
   const name='ブラウザ 確認 #2',folder=path.join(dataDir,'Projects',name)
   await p.click('#newWork')
   await p.fill('#projectName',name)
@@ -516,6 +596,8 @@ async function checkBrowser(base,dataDir){
   await upload('ブラウザ 部品.glb',g1)
   await p.waitForSelector('.A canvas:visible')
   assert(findByHash(path.join(folder,'Models'),digest(g1)),'browser import')
+  assert.deepEqual(loaded(GLTF_MODULES),GLTF_MODULES,'GLB modules on demand')
+  assert.deepEqual(loaded(FBX_MODULES),[],'GLB does not load the FBX loader')
   const [chooser]=await Promise.all([p.waitForEvent('filechooser'),p.click('#openArt')])
   await chooser.setFiles({name:'設定画.png',mimeType:'image/png',buffer:drawing})
   await p.waitForSelector('.B img')
@@ -822,6 +904,7 @@ async function main(){
   log('started',base)
   if(withBrowser){await checkBrowser(base,dataDir);log('browser ok')}
   await checkClient(api(base),base)
+  await checkEncoding(base)
   await checkGuards(base,dataDir)
   const state=await checkProjects(base,dataDir)
   await checkPausedImport(base,dataDir)

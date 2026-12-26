@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const workerPath = path.join(__dirname, '..', 'inspection-worker.js');
+const workerPath = path.join(__dirname, '..', 'web', 'inspection-worker.js');
 const messages = [];
 const scope = createWorkerScope();
 

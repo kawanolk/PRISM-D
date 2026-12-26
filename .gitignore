@@ -28,31 +28,10 @@
 !/package-lock.json
 
 # Web front end
-!/index.html
-!/style.css
-!/review.css
-!/app.js
-!/project.js
-!/mtoon.js
-!/review.js
-!/vision.js
-!/vision-worker.js
-!/inspection.js
-!/inspection-render.js
-!/inspection-worker.js
-!/inspection-extra.js
-!/inspection-detail.js
-!/inspection-metrics.js
-!/inspection-surface.js
-!/inspection-scan.js
-!/inspection-dispatch.js
-!/inspection-suite.js
-!/inspection-run.js
-!/inspection-report.js
-!/inspection-desk.js
-!/inspection.css
-!/vision.css
-!/groups.js
+!/web/
+!/web/index.html
+!/web/*.js
+!/web/*.css
 !/vendor/
 !/vendor/three-vrm/
 !/vendor/three-vrm/three-vrm.module.js

@@ -24,60 +24,7 @@ const LINE_LABELS = {
 }
 const MODE_LABELS = { edges: '輪郭の差', distance: '輪郭の距離', overlay: '重ね合わせ', curve: '曲線の差' }
 
-const style = `
-#inspection-detail { box-sizing: border-box; width: min(1240px, 96vw); max-width: none; height: 94vh; height: 94dvh; max-height: none; margin: auto; padding: 0; overflow: hidden; color: #d5dde4; background: #11161c; border: 1px solid #2c3944; border-radius: 14px; box-shadow: 0 24px 80px #000a; font: 14px/1.6 system-ui, sans-serif; }
-#inspection-detail[open] { display: flex; flex-direction: column; }
-#inspection-detail::backdrop { background: #05080bcc; }
-#inspection-detail * { box-sizing: border-box; }
-#inspection-detail [hidden] { display: none !important; }
-#inspection-detail header, #inspection-detail footer { position: static; inset: auto; display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px; width: auto; height: auto; min-height: 0; max-height: none; margin: 0; padding: 12px 18px; overflow: visible; color: #d5dde4; background: #161d25; }
-#inspection-detail header { border-bottom: 1px solid #2c3944; }
-#inspection-detail footer { position: sticky; bottom: 0; z-index: 1; justify-content: flex-end; border-top: 1px solid #2c3944; }
-#inspection-detail h2 { flex: 1; min-width: 0; margin: 0; color: #f0f5f8; font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
-#inspection-detail h3 { margin: 0 0 8px; color: #62d9ee; font-size: 14px; }
-#inspection-detail .body { flex: 1; min-height: 0; padding: 16px 18px; overflow: auto; }
-#inspection-detail section, #inspection-detail fieldset { position: static; display: block; container-type: normal; width: auto; min-width: 0; height: auto; min-height: 0; max-height: none; margin: 0 0 16px; padding: 14px; overflow: visible; color: #d5dde4; background: #171f27; border: 1px solid #26323c; border-radius: 10px; }
-#inspection-detail p { margin: 6px 0; color: inherit; }
-#inspection-detail :is(li, span) { color: inherit; }
-#inspection-detail .note { color: #9aa8b4; font-size: 12px; }
-#inspection-detail .warn { color: #ffd07a; }
-#inspection-detail .status { flex: 1; min-width: 180px; max-height: 4.8em; margin: 0; overflow: auto; overflow-wrap: anywhere; }
-#inspection-detail .status.error { color: #ff9c9c; }
-#inspection-detail .pair, #inspection-detail .zoom { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#inspection-detail figure { min-width: 0; margin: 0; }
-#inspection-detail figcaption { margin: 0 0 4px; padding: 0; color: #e3eaf0; font-size: 12px; text-align: left; overflow-wrap: anywhere; }
-#inspection-detail canvas { display: block; width: 100%; height: auto; background: #fff; border-radius: 6px; }
-#inspection-detail .pair canvas { max-width: 512px; margin: 0 auto; cursor: crosshair; }
-#inspection-detail [data-r="pickA"] { touch-action: none; }
-#inspection-detail .row { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 10px; }
-#inspection-detail label { display: grid; gap: 3px; width: auto; height: auto; margin: 0; padding: 0; color: #c6d1da; font-size: 12px; line-height: 1.5; }
-#inspection-detail label.check { display: flex; align-items: center; gap: 6px; min-height: 34px; }
-#inspection-detail input, #inspection-detail select, #inspection-detail button { width: auto; height: auto; min-height: 34px; margin: 0; padding: 5px 10px; color: #e3eaf0; background: #0f151b; border: 1px solid #3a4955; border-radius: 7px; font: inherit; }
-#inspection-detail input[type="number"] { width: 92px; }
-#inspection-detail input[type="file"] { max-width: 270px; }
-#inspection-detail input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color: #35c6df; }
-#inspection-detail select { max-width: 100%; }
-#inspection-detail button { cursor: pointer; background: #202b35; }
-#inspection-detail button:hover:not(:disabled) { border-color: #62d9ee; }
-#inspection-detail button.primary { color: #041418; background: #4bd0e6; border-color: #4bd0e6; font-weight: 700; }
-#inspection-detail :disabled { cursor: not-allowed; opacity: .5; }
-#inspection-detail :focus-visible { outline: 2px solid #62d9ee; outline-offset: 2px; }
-#inspection-detail dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 8px 0; }
-#inspection-detail dl div { padding: 7px 10px; background: #10161c; border-radius: 7px; }
-#inspection-detail dt { color: #9aa8b4; font-size: 11px; }
-#inspection-detail dd { margin: 0; color: #e3eaf0; overflow-wrap: anywhere; }
-#inspection-detail ul { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0; padding: 0; color: #e3eaf0; list-style: none; }
-#inspection-detail li { margin: 0; padding: 0; }
-#inspection-detail .hits { max-height: 220px; overflow: auto; }
-#inspection-detail .swatch { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; }
-@media (max-width: 560px) {
-  #inspection-detail .pair, #inspection-detail .zoom { grid-template-columns: minmax(0, 1fr); }
-  #inspection-detail .body { padding: 10px; }
-  #inspection-detail header, #inspection-detail footer { gap: 8px; padding: 8px 10px; }
-  #inspection-detail .status { flex: 1 1 100%; min-width: 0; max-height: 3.2em; }
-}
-`
-
+// スタイルは inspection.css にある。検証画面を開くときに inspection.js が読み込む。
 const markup = `
 <header>
   <h2 data-r="title" id="inspection-detail-title"></h2>
@@ -105,7 +52,7 @@ const markup = `
       <button type="button" data-r="resetB" hidden>元の B に戻す</button>
       <label class="check"><input type="checkbox" data-r="flip">B を左右反転</label>
     </div>
-    <h3 style="margin-top:18px">2. 解析条件</h3>
+    <h3>2. 解析条件</h3>
     <div class="row">
       <label>A・B の表示<select data-r="mode"></select></label>
       <label>位置合わせ<select data-r="alignment"><option value="none">なし</option><option value="auto">自動</option><option value="points">対応点 (2〜3 組)</option></select></label>
@@ -342,9 +289,6 @@ export function openDetail(frame, record, remember) {
   dialog.id = 'inspection-detail'
   dialog.setAttribute('aria-labelledby', 'inspection-detail-title')
   dialog.innerHTML = markup
-  const css = document.createElement('style')
-  css.textContent = style
-  dialog.append(css)
 
   const ui = {}
   for (const node of dialog.querySelectorAll('[data-r]')) ui[node.dataset.r] = node

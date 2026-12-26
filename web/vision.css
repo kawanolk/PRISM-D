@@ -1,19 +1,22 @@
+/* The CV panel. The layer order is declared in style.css. */
+@layer vision {
 #visionOpen {
-  color: #7fe3dc;
+  color: var(--ui-mint);
   font-weight: 700;
   letter-spacing: .04em;
 }
 
 #visionOpen[aria-expanded="true"] {
-  color: #071019;
-  background: #7fe3dc;
+  color: var(--ui-on-mint);
+  background: var(--ui-mint);
 }
 
 #visionPanel {
-  --vision-line: #26364d;
-  --vision-muted: #9aabc2;
-  --vision-aqua: #63ddd4;
-  --vision-lilac: #c0a8ff;
+  /* Shared colors are defined in theme.css. */
+  --vision-line: var(--ui-line);
+  --vision-muted: var(--ui-muted);
+  --vision-aqua: var(--ui-mint);
+  --vision-lilac: var(--ui-violet);
   --vision-max: 46vh;
   position: fixed;
   z-index: 60;
@@ -25,8 +28,8 @@
   width: min(420px, calc(100vw - 24px));
   max-height: calc(100vh - var(--vision-top, 56px) - 12px);
   overflow: hidden;
-  color: #e4edf8;
-  background: #0a111ef5;
+  color: var(--ui-text);
+  background: #131621f5;
   border: 1px solid var(--vision-line);
   border-radius: 12px;
   box-shadow: 0 18px 50px #000a;
@@ -188,9 +191,9 @@
   height: 30px;
   margin: 0;
   padding: 0 10px;
-  color: #e4edf8;
-  background: #142034;
-  border: 1px solid #2d405b;
+  color: var(--ui-text);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line-strong);
   border-radius: 7px;
   font: inherit;
   font-size: 12px;
@@ -217,7 +220,7 @@
 }
 
 #visionPanel #visionRefresh {
-  color: #071019;
+  color: var(--ui-on-mint);
   background: var(--vision-aqua);
   border-color: var(--vision-aqua);
   font-weight: 600;
@@ -387,4 +390,5 @@
   #visionPanel .vision-previews {
     grid-template-columns: 1fr;
   }
+}
 }
