@@ -67,74 +67,7 @@ const DIRECTIONS = [
   ['横 -90°', -90, 0], ['上から', 0, 89], ['下から', 0, -89],
 ];
 
-const CSS = `
-#insSuite, #insSuite * { all: revert; box-sizing: border-box; }
-#insSuite { color-scheme: dark; width: 96vw; height: 94vh; max-width: 1800px; max-height: none; padding: 0; margin: auto;
-  border: 1px solid #2a3a52; border-radius: 8px; background: #0b1018; color: #e6edf6; overflow: hidden;
-  font: 14px/1.5 "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
-#insSuite[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
-#insSuite::backdrop { background: rgb(3 6 12 / 75%); }
-#insSuite [hidden] { display: none !important; }
-#insSuite button, #insSuite input, #insSuite select, #insSuite textarea { font: inherit; color: #e6edf6;
-  background: #162132; border: 1px solid #34465f; border-radius: 5px; padding: 5px 9px; min-height: 32px; }
-#insSuite button { cursor: pointer; }
-#insSuite button:hover:not(:disabled) { border-color: #4fd0e6; }
-#insSuite button:disabled { opacity: .45; cursor: default; }
-#insSuite :focus-visible { outline: 2px solid #4fd0e6; outline-offset: 1px; }
-#insSuite button.main { background: #4fd0e6; border-color: #4fd0e6; color: #06222a; font-weight: 700; }
-#insSuite .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 9px 12px; background: #111926; }
-#insSuite .bar h2 { font-size: 16px; margin: 0 8px 0 0; }
-#insSuite .push { margin-left: auto; }
-#insSuite .cols { display: grid; grid-template-columns: 230px minmax(320px, 420px) minmax(0, 1fr); min-height: 0; }
-#insSuite .pane { overflow: auto; padding: 12px; border-right: 1px solid #26344a; min-width: 0; }
-#insSuite h3 { font-size: 14px; margin: 0 0 8px; }
-#insSuite .tools { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
-#insSuite ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-#insSuite .step { width: 100%; text-align: left; overflow-wrap: anywhere; }
-#insSuite .step[aria-current=true] { border-color: #4fd0e6; background: #123344; }
-#insSuite .step.bad::after { content: " 要確認"; color: #ffb36b; font-size: 12px; }
-#insSuite fieldset { border: 0; border-top: 1px solid #26344a; margin: 0 0 12px; padding: 8px 0 0; min-width: 0; }
-#insSuite legend { padding: 0 8px 0 0; color: #7fdcec; font-weight: 700; }
-#insSuite .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; }
-#insSuite .field { display: grid; gap: 3px; align-content: start; min-width: 0; }
-#insSuite .field.wide { grid-column: 1 / -1; }
-#insSuite .field input:not([type=checkbox]), #insSuite .field select, #insSuite .field textarea { width: 100%; min-width: 0; }
-#insSuite .name, #insSuite .muted { color: #a9b8cb; font-size: 12.5px; }
-#insSuite .checks, #insSuite .vector { display: flex; flex-wrap: wrap; gap: 6px 12px; }
-#insSuite .checks label { display: inline-flex; gap: 5px; align-items: center; }
-#insSuite input[type=checkbox] { min-height: 0; width: 16px; height: 16px; accent-color: #4fd0e6; }
-#insSuite .vector label { flex: 1 1 60px; font-size: 12px; color: #a9b8cb; }
-#insSuite .error { color: #ff9c8f; font-size: 12.5px; }
-#insSuite .error.note, #insSuite .warn { color: #ffc57d; }
-#insSuite .error:empty { display: none; }
-#insSuite .ref { border-top: 1px solid #26344a; margin-top: 14px; padding-top: 10px; display: grid; gap: 6px; }
-#insSuite .ref input { width: 100%; }
-#insSuite .ref img { max-width: 100%; max-height: 150px; object-fit: contain; justify-self: start; }
-#insSuite .result { border-top: 1px solid #26344a; padding: 12px 0; }
-#insSuite .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
-#insSuite .shot { padding: 4px; display: grid; gap: 3px; cursor: zoom-in; }
-#insSuite .shot img { width: 100%; height: auto; display: block; }
-#insSuite .scroll { overflow: auto; max-height: 360px; margin: 8px 0; }
-#insSuite table { border-collapse: collapse; width: 100%; font-size: 13px; }
-#insSuite th, #insSuite td { border-bottom: 1px solid #26344a; padding: 4px 8px; text-align: left; overflow-wrap: anywhere; }
-#insSuite pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 Consolas, monospace; }
-#insSuite progress { width: 180px; accent-color: #4fd0e6; }
-#insSuite [role=status][data-error=true] { color: #ff9c8f; }
-#insSuite dialog { color: #e6edf6; background: #111926; border: 1px solid #3b506d; border-radius: 8px; padding: 16px; max-width: 94vw; }
-#insSuite dialog::backdrop { background: rgb(3 6 12 / 80%); }
-#insSuite .zoom { width: 94vw; height: 92vh; }
-#insSuite .zoom[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
-#insSuite .zoom .view { overflow: auto; }
-#insSuite .zoom img { display: block; margin: auto; }
-#insSuite .zoom img.fit { width: 100%; height: 100%; object-fit: contain; }
-@media (max-width: 1100px) {
-  #insSuite .cols { grid-template-columns: 220px minmax(0, 1fr); overflow: auto; }
-  #insSuite .pane { overflow: visible; }
-  #insSuite .pane.results { grid-column: 1 / -1; border-top: 1px solid #26344a; }
-}
-@media (max-width: 680px) { #insSuite .cols { grid-template-columns: minmax(0, 1fr); } }
-`;
-
+// スタイルは inspection.css にある。検証画面を開くときに inspection.js が読み込む。
 const SHELL = `
 <header class="bar">
   <h2 id="insSuite-title">一括検査</h2>
@@ -378,7 +311,6 @@ export function openDesk(api, projectKey) {
   const opener = document.activeElement;
   const root = h('dialog', { id: 'insSuite', 'aria-labelledby': 'insSuite-title' });
   root.innerHTML = SHELL;
-  root.prepend(h('style', { text: CSS }));
   const $ = (selector) => root.querySelector(selector);
   const part = (name) => $(`[data-el="${name}"]`);
   const input = (name) => $(`[data-field="${name}"]`);

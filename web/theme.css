@@ -1,8 +1,12 @@
 /*
  * PRISM-D design system: color, depth and state for the app shell.
  *
- * Loaded after style.css, review.css and vision.css. Those files own layout;
- * this one must not change the size of anything around .stage, because panel
+ * The layer order is declared at the top of style.css. The `theme` layer beats
+ * `layout` (style.css and review.css) whatever the specificity, so a hover,
+ * focus or disabled color set there needs its counterpart here. The `vision`
+ * and `inspection` layers come later and take only the tokens from this file.
+ *
+ * This file must not change the size of anything around .stage, because panel
  * size drives the camera framing and the red pen coordinates. Rings are drawn
  * with inset shadows, not borders, for the same reason. The light model
  * viewport and the reference background keep their original colors.
@@ -12,6 +16,7 @@
  */
 
 /* ---------- Tokens ---------- */
+@layer tokens {
 :root {
   /* Surfaces, from the back to the front */
   --ui-sunken: #0e111a;
@@ -40,6 +45,9 @@
   --ui-mint: #72e2ce;
   --ui-mint-fill: #17413f;
   --ui-mint-ring: #35877d;
+  --ui-mint-hover: #98eedf;
+  --ui-on-mint: #0d2420;
+  --ui-mint-on-light: #12635e;
 
   --ui-gold: #ffd08a;
   --ui-gold-fill: #443622;
@@ -50,6 +58,10 @@
   --ui-rose-ring: #8d4c64;
   --ui-danger: #ffa3ac;
   --ui-danger-solid: #a93951;
+
+  /* Panel letters */
+  --ui-panel-a: #785add;
+  --ui-panel-b: #118579;
 
   /* Focus */
   --ui-focus: #f6d488;
@@ -65,7 +77,9 @@
   --ui-shadow-l: 0 24px 80px #000a;
   --ui-fast: 130ms ease-out;
 }
+}
 
+@layer theme {
 /* ---------- Foundations ---------- */
 body {
   background: var(--ui-bg);
@@ -94,6 +108,14 @@ aside,
 /* The buttons over the light viewport need a dark ring. */
 #views button:focus-visible {
   outline-color: var(--ui-focus-on-light);
+}
+
+#views .B .heading :is(#openArt, #pinArt, #restoreArt):focus-visible {
+  outline-color: var(--ui-mint-on-light);
+}
+
+aside :is(button, select, .item):focus-visible {
+  outline-offset: 1px;
 }
 
 /* These rows clip or sit close together, so the ring goes inside. */
@@ -324,6 +346,11 @@ article > footer {
   color: var(--ui-rose);
 }
 
+#redPen:is(:hover, :focus-visible) {
+  background: #60364b;
+  color: #ffe3e6;
+}
+
 /* ---------- Controls over the viewport ---------- */
 .modes button.on {
   background: var(--c);
@@ -467,4 +494,5 @@ article > footer {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
 }

@@ -1,3 +1,344 @@
+/*
+ * 検証画面を初めて開いたときに inspection.js が読み込む。レイヤーの順序は style.css で宣言する。
+ * 頂点比較・履歴、部位拡大、一括検査の画面のスタイルもここにまとめる。
+ */
+@layer inspection {
+/* ---------- 頂点比較・検査履歴（inspection-extra.js） ---------- */
+/* 見出しのボタンには後の #inspection の共通指定を優先させるため、この位置に置く。 */
+#insVertices,
+#insHistory {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 7px;
+  background: var(--ui-raised);
+  color: var(--ui-mint);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#insVertices:hover,
+#insHistory:hover {
+  border-color: var(--ui-mint);
+  background: var(--ui-hover);
+}
+
+#insVertices:focus-visible,
+#insHistory:focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: 2px;
+}
+
+#insHistory[data-problem="true"] {
+  border-color: var(--ui-gold);
+  color: var(--ui-gold);
+}
+
+@media (max-width: 900px) {
+  .ins-head:has(#insVertices) {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  #insVertices,
+  #insHistory {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+}
+
+#inspection-extra {
+  box-sizing: border-box;
+  width: min(1120px, calc(100vw - 24px));
+  max-width: none;
+  height: min(820px, calc(100dvh - 24px));
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 14px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  color-scheme: dark;
+  box-shadow: var(--ui-shadow-l);
+  font: 14px/1.65 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+
+#inspection-extra[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#inspection-extra::backdrop {
+  background: #060b10b8;
+}
+
+#inspection-extra * {
+  box-sizing: border-box;
+}
+
+#inspection-extra .ix-head {
+  position: static;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-chrome);
+}
+
+#inspection-extra h2 {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: 17px;
+}
+
+#inspection-extra h3 {
+  margin: 22px 0 8px;
+  color: var(--ui-mint);
+  font-size: 14px;
+}
+
+#inspection-extra .ix-body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px 24px;
+  overflow: auto;
+}
+
+#inspection-extra .ix-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+#inspection-extra label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#inspection-extra .ix-wide {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+#inspection-extra .ix-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+}
+
+#inspection-extra input:not([type=checkbox]),
+#inspection-extra select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 7px;
+  background: var(--ui-field);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+#inspection-extra input[type=number] {
+  width: 130px;
+}
+
+#inspection-extra input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ui-mint);
+}
+
+#inspection-extra button {
+  min-height: 34px;
+  padding: 5px 13px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 7px;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#inspection-extra button:hover:not(:disabled) {
+  border-color: var(--ui-mint);
+}
+
+#inspection-extra button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+#inspection-extra .ix-primary {
+  border-color: var(--ui-mint);
+  background: var(--ui-mint);
+  color: var(--ui-on-mint);
+  font-weight: 700;
+}
+
+#inspection-extra .ix-danger {
+  border-color: var(--ui-rose-ring);
+  color: var(--ui-rose);
+}
+
+#inspection-extra :is(button, input, select):focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: 2px;
+}
+
+#inspection-extra .ix-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+#inspection-extra .ix-note {
+  margin: 10px 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-warning,
+#inspection-extra .ix-error {
+  margin: 10px 0;
+  padding: 9px 12px;
+  border-left: 4px solid var(--ui-gold);
+  border-radius: 6px;
+  background: #33290f;
+  color: var(--ui-gold);
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-error {
+  border-color: var(--ui-danger);
+  background: #371a1f;
+  color: var(--ui-rose);
+}
+
+#inspection-extra .ix-scroll {
+  max-height: 460px;
+  overflow: auto;
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+}
+
+#inspection-extra table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#inspection-extra th,
+#inspection-extra td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ui-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+#inspection-extra thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+
+#inspection-extra tbody th {
+  min-width: 130px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+#inspection-extra .ix-changed {
+  color: var(--ui-mint);
+  font-weight: 700;
+}
+
+#inspection-extra .ix-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+#inspection-extra .ix-card {
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+  background: var(--ui-panel);
+  overflow-wrap: anywhere;
+}
+
+#inspection-extra .ix-card strong {
+  margin: 0;
+  color: var(--ui-mint);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+
+#inspection-extra .ix-card div {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 640px) {
+  #inspection-extra .ix-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- 共通の色 ---------- */
+#inspection,
+#inspection-detail {
+  /* 色の定義は theme.css。 */
+  --bg: var(--ui-bg);
+  --panel: var(--ui-panel);
+  --raised: var(--ui-raised);
+  --field: var(--ui-field);
+  --line: var(--ui-line);
+  --line-strong: var(--ui-line-strong);
+  --text: var(--ui-text);
+  --muted: var(--ui-muted);
+  --mint: var(--ui-mint);
+  --lavender: var(--ui-violet);
+  --warning: var(--ui-gold);
+  --danger: var(--ui-danger);
+}
+
 /* 検査ダイアログ。既存のグローバル指定を打ち消してから、#inspection 内だけで組み立てる。 */
 #inspection,
 #inspection * {
@@ -15,20 +356,6 @@
 
 /* ---------- ダイアログ ---------- */
 #inspection {
-  /* 色の定義は theme.css。 */
-  --bg: var(--ui-bg);
-  --panel: var(--ui-panel);
-  --raised: var(--ui-raised);
-  --field: var(--ui-field);
-  --line: var(--ui-line);
-  --line-strong: var(--ui-line-strong);
-  --text: var(--ui-text);
-  --muted: var(--ui-muted);
-  --mint: var(--ui-mint);
-  --lavender: var(--ui-violet);
-  --warning: var(--ui-gold);
-  --danger: var(--ui-danger);
-
   width: min(1320px, calc(100vw - 32px));
   max-width: none;
   height: min(920px, calc(100dvh - 32px));
@@ -43,7 +370,7 @@
   color-scheme: dark;
   accent-color: var(--mint);
   font: 14px/1.6 'Segoe UI', 'Yu Gothic UI', sans-serif;
-  box-shadow: 0 24px 80px #000a;
+  box-shadow: var(--ui-shadow-l);
 }
 
 #inspection::backdrop {
@@ -81,18 +408,18 @@
 
 #inspection button:hover:not(:disabled) {
   border-color: var(--lavender);
-  background: #30374b;
+  background: var(--ui-hover);
 }
 
 #inspection button.ins-primary {
   border-color: var(--mint);
   background: var(--mint);
-  color: #0d2420;
+  color: var(--ui-on-mint);
 }
 
 #inspection button.ins-primary:hover:not(:disabled) {
-  border-color: #98eedf;
-  background: #98eedf;
+  border-color: var(--ui-mint-hover);
+  background: var(--ui-mint-hover);
 }
 
 #inspection :disabled {
@@ -196,7 +523,7 @@
   align-items: center;
   gap: 20px;
   padding: 12px 18px;
-  background: #131621;
+  background: var(--ui-chrome);
 }
 
 #inspection .ins-head h2 {
@@ -223,7 +550,7 @@
   flex: none;
   width: 22px;
   border-radius: 5px;
-  background: #785add;
+  background: var(--ui-panel-a);
   color: #fff;
   font-size: 12px;
   font-weight: 700;
@@ -231,7 +558,7 @@
 }
 
 #inspection .ins-names > div + div dt {
-  background: #118579;
+  background: var(--ui-panel-b);
 }
 
 #inspection .ins-names dd {
@@ -253,7 +580,7 @@
   padding: 0 14px;
   overflow-x: auto;
   border-bottom: 1px solid var(--line);
-  background: #131621;
+  background: var(--ui-chrome);
   scrollbar-width: thin;
 }
 
@@ -683,9 +1010,9 @@
 }
 
 #inspection .ins-table-switch button[aria-pressed="true"] {
-  border-color: #8ce0c4;
-  background: #8ce0c4;
-  color: #10233f;
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--ui-on-mint);
 }
 
 #inspection .ins-row-actions button {
@@ -838,7 +1165,7 @@
   gap: 16px;
   padding: 12px 18px;
   border-bottom: 1px solid var(--line);
-  background: #131621;
+  background: var(--ui-chrome);
 }
 
 #inspection .ins-viewer h3 {
@@ -977,4 +1304,714 @@
   #inspection .ins-run button {
     padding-block: 6px;
   }
+}
+
+/* ---------- 部位拡大・輪郭解析（inspection-detail.js） ---------- */
+/* 全体のリセットはせず、共通の要素指定のうち合わないものだけを上書きする。 */
+#inspection-detail {
+  box-sizing: border-box;
+  width: min(1240px, 96vw);
+  max-width: none;
+  height: 94vh;
+  height: 94dvh;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: dark;
+  font: 14px/1.6 system-ui, sans-serif;
+  box-shadow: var(--ui-shadow-l);
+}
+
+#inspection-detail[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#inspection-detail::backdrop {
+  background: #05080bcc;
+}
+
+#inspection-detail * {
+  box-sizing: border-box;
+}
+
+#inspection-detail [hidden] {
+  display: none !important;
+}
+
+#inspection-detail :is(header, footer) {
+  position: static;
+  inset: auto;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 12px 18px;
+  overflow: visible;
+  background: var(--ui-chrome);
+  color: var(--text);
+}
+
+#inspection-detail header {
+  border-bottom: 1px solid var(--line);
+}
+
+#inspection-detail footer {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+
+#inspection-detail h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail h3 {
+  margin: 0 0 8px;
+  color: var(--mint);
+  font-size: 14px;
+}
+
+/* 同じ枠の中で続く見出しは、前の操作欄から離す。 */
+#inspection-detail fieldset > .row + h3 {
+  margin-top: 18px;
+}
+
+#inspection-detail .body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px;
+  overflow: auto;
+}
+
+#inspection-detail :is(section, fieldset) {
+  position: static;
+  display: block;
+  container-type: normal;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0 0 16px;
+  padding: 14px;
+  overflow: visible;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+#inspection-detail p {
+  margin: 6px 0;
+  color: inherit;
+}
+
+#inspection-detail :is(li, span) {
+  color: inherit;
+}
+
+#inspection-detail .note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#inspection-detail .warn {
+  color: var(--warning);
+}
+
+#inspection-detail .status {
+  flex: 1;
+  min-width: 180px;
+  max-height: 4.8em;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail .status.error {
+  color: var(--danger);
+}
+
+#inspection-detail :is(.pair, .zoom) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+#inspection-detail figure {
+  min-width: 0;
+  margin: 0;
+}
+
+#inspection-detail figcaption {
+  margin: 0 0 4px;
+  padding: 0;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #fff;
+}
+
+#inspection-detail .pair canvas {
+  max-width: 512px;
+  margin: 0 auto;
+  cursor: crosshair;
+}
+
+#inspection-detail [data-r='pickA'] {
+  touch-action: none;
+}
+
+#inspection-detail .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+#inspection-detail label {
+  display: grid;
+  gap: 3px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#inspection-detail label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+}
+
+#inspection-detail input,
+#inspection-detail select,
+#inspection-detail button {
+  width: auto;
+  height: auto;
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+
+#inspection-detail input[type='number'] {
+  width: 92px;
+}
+
+#inspection-detail input[type='file'] {
+  max-width: 270px;
+}
+
+#inspection-detail input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  accent-color: var(--mint);
+}
+
+#inspection-detail select {
+  max-width: 100%;
+}
+
+#inspection-detail button {
+  background: var(--raised);
+  cursor: pointer;
+}
+
+#inspection-detail button:hover:not(:disabled) {
+  border-color: var(--mint);
+}
+
+#inspection-detail button.primary {
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--ui-on-mint);
+  font-weight: 700;
+}
+
+#inspection-detail :disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+#inspection-detail :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+#inspection-detail dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+#inspection-detail dl div {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--field);
+}
+
+#inspection-detail dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#inspection-detail dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+#inspection-detail ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0;
+  padding: 0;
+  color: var(--text);
+  list-style: none;
+}
+
+#inspection-detail li {
+  margin: 0;
+  padding: 0;
+}
+
+#inspection-detail .hits {
+  max-height: 220px;
+  overflow: auto;
+}
+
+#inspection-detail .swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+
+@media (max-width: 560px) {
+  #inspection-detail :is(.pair, .zoom) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #inspection-detail .body {
+    padding: 10px;
+  }
+
+  #inspection-detail :is(header, footer) {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  #inspection-detail .status {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-height: 3.2em;
+  }
+}
+
+/* ---------- 一括検査（inspection-desk.js） ---------- */
+#insSuite,
+#insSuite * {
+  all: revert;
+  box-sizing: border-box;
+}
+
+#insSuite {
+  color-scheme: dark;
+  width: 96vw;
+  height: 94vh;
+  max-width: 1800px;
+  max-height: none;
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  overflow: hidden;
+  font: 14px/1.5 "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+}
+
+#insSuite[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+#insSuite::backdrop {
+  background: rgb(3 6 12 / 75%);
+}
+
+#insSuite [hidden] {
+  display: none !important;
+}
+
+#insSuite button,
+#insSuite input,
+#insSuite select,
+#insSuite textarea {
+  font: inherit;
+  color: var(--ui-text);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 5px;
+  padding: 5px 9px;
+  min-height: 32px;
+}
+
+#insSuite button {
+  cursor: pointer;
+}
+
+#insSuite button:hover:not(:disabled) {
+  border-color: var(--ui-mint);
+}
+
+#insSuite button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+#insSuite :focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: 1px;
+}
+
+#insSuite button.main {
+  background: var(--ui-mint);
+  border-color: var(--ui-mint);
+  color: var(--ui-on-mint);
+  font-weight: 700;
+}
+
+#insSuite .bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 9px 12px;
+  background: var(--ui-chrome);
+}
+
+#insSuite .bar h2 {
+  font-size: 16px;
+  margin: 0 8px 0 0;
+}
+
+#insSuite .push {
+  margin-left: auto;
+}
+
+#insSuite .cols {
+  display: grid;
+  grid-template-columns: 230px minmax(320px, 420px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+#insSuite .pane {
+  overflow: auto;
+  padding: 12px;
+  border-right: 1px solid var(--ui-line);
+  min-width: 0;
+}
+
+#insSuite h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+
+#insSuite .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0;
+}
+
+#insSuite ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+#insSuite .step {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+#insSuite .step[aria-current=true] {
+  border-color: var(--ui-mint);
+  background: var(--ui-mint-fill);
+}
+
+#insSuite .step.bad::after {
+  content: " 要確認";
+  color: var(--ui-gold);
+  font-size: 12px;
+}
+
+#insSuite fieldset {
+  border: 0;
+  border-top: 1px solid var(--ui-line);
+  margin: 0 0 12px;
+  padding: 8px 0 0;
+  min-width: 0;
+}
+
+#insSuite legend {
+  padding: 0 8px 0 0;
+  color: var(--ui-mint);
+  font-weight: 700;
+}
+
+#insSuite .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 9px;
+}
+
+#insSuite .field {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  min-width: 0;
+}
+
+#insSuite .field.wide {
+  grid-column: 1 / -1;
+}
+
+#insSuite .field input:not([type=checkbox]),
+#insSuite .field select,
+#insSuite .field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+#insSuite .name,
+#insSuite .muted {
+  color: var(--ui-muted);
+  font-size: 12.5px;
+}
+
+#insSuite .checks,
+#insSuite .vector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+#insSuite .checks label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+
+#insSuite input[type=checkbox] {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ui-mint);
+}
+
+#insSuite .vector label {
+  flex: 1 1 60px;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+#insSuite .error {
+  color: var(--ui-danger);
+  font-size: 12.5px;
+}
+
+#insSuite .error.note,
+#insSuite .warn {
+  color: var(--ui-gold);
+}
+
+#insSuite .error:empty {
+  display: none;
+}
+
+#insSuite .ref {
+  border-top: 1px solid var(--ui-line);
+  margin-top: 14px;
+  padding-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+
+#insSuite .ref input {
+  width: 100%;
+}
+
+#insSuite .ref img {
+  max-width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+  justify-self: start;
+}
+
+#insSuite .result {
+  border-top: 1px solid var(--ui-line);
+  padding: 12px 0;
+}
+
+#insSuite .shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+#insSuite .shot {
+  padding: 4px;
+  display: grid;
+  gap: 3px;
+  cursor: zoom-in;
+}
+
+#insSuite .shot img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+#insSuite .scroll {
+  overflow: auto;
+  max-height: 360px;
+  margin: 8px 0;
+}
+
+#insSuite table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+#insSuite th,
+#insSuite td {
+  border-bottom: 1px solid var(--ui-line);
+  padding: 4px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+#insSuite pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 Consolas, monospace;
+}
+
+#insSuite progress {
+  width: 180px;
+  accent-color: var(--ui-mint);
+}
+
+#insSuite [role=status][data-error=true] {
+  color: var(--ui-danger);
+}
+
+#insSuite dialog {
+  color: var(--ui-text);
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  padding: 16px;
+  max-width: 94vw;
+}
+
+#insSuite dialog::backdrop {
+  background: rgb(3 6 12 / 80%);
+}
+
+#insSuite .zoom {
+  width: 94vw;
+  height: 92vh;
+}
+
+#insSuite .zoom[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+}
+
+#insSuite .zoom .view {
+  overflow: auto;
+}
+
+#insSuite .zoom img {
+  display: block;
+  margin: auto;
+}
+
+#insSuite .zoom img.fit {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 1100px) {
+  #insSuite .cols {
+    grid-template-columns: 220px minmax(0, 1fr);
+    overflow: auto;
+  }
+
+  #insSuite .pane {
+    overflow: visible;
+  }
+
+  #insSuite .pane.results {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--ui-line);
+  }
+}
+
+@media (max-width: 680px) {
+  #insSuite .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 }

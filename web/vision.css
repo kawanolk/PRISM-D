@@ -1,12 +1,14 @@
+/* The CV panel. The layer order is declared in style.css. */
+@layer vision {
 #visionOpen {
-  color: #7fe3dc;
+  color: var(--ui-mint);
   font-weight: 700;
   letter-spacing: .04em;
 }
 
 #visionOpen[aria-expanded="true"] {
-  color: #071019;
-  background: #7fe3dc;
+  color: var(--ui-on-mint);
+  background: var(--ui-mint);
 }
 
 #visionPanel {
@@ -218,7 +220,7 @@
 }
 
 #visionPanel #visionRefresh {
-  color: #071019;
+  color: var(--ui-on-mint);
   background: var(--vision-aqua);
   border-color: var(--vision-aqua);
   font-weight: 600;
@@ -388,4 +390,5 @@
   #visionPanel .vision-previews {
     grid-template-columns: 1fr;
   }
+}
 }

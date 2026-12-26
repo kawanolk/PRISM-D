@@ -153,6 +153,18 @@ function raw(base,method,route,headers,body){
  })
 }
 
+// Top-level statements other than @layer. Such rules would beat every layer.
+function unlayered(css){
+ let depth=0,top=''
+ for(const ch of css.replace(/\/\*[\s\S]*?\*\//g,'')){
+  if(ch==='{')depth++
+  else if(ch==='}'){depth--;assert(depth>=0,'unbalanced } in CSS');if(!depth)top+=';'}
+  else if(!depth)top+=ch
+ }
+ assert.equal(depth,0,'unbalanced { in CSS')
+ return top.split(';').map(s=>s.trim()).filter(s=>s&&!s.startsWith('@layer '))
+}
+
 async function checkClient(c,base){
  const index=await c.get('/')
  assert.equal(index.status,200,'index')
@@ -193,7 +205,10 @@ async function checkClient(c,base){
   const res=await c.get(asset)
   assert.equal(res.status,200,`${asset} served`)
   assert.match(res.headers.get('content-type')||'',asset.endsWith('.css')?/text\/css/:/javascript/,`${asset} content-type`)
-  assert((await res.arrayBuffer()).byteLength>0,`${asset} nonempty`)
+  const text=await res.text()
+  assert(text.length>0,`${asset} nonempty`)
+  if(asset.endsWith('.css'))assert.deepEqual(unlayered(text),[],`${asset} has rules outside a cascade layer`)
+  if(asset===sheets[0])assert.match(text.replace(/\/\*[\s\S]*?\*\//g,''),/^\s*@layer tokens, base, layout, theme, vision, inspection;/,'layer order comes first')
  }
  const wasm=await c.get(WASM)
  assert.equal(wasm.status,200,'wasm served')
@@ -554,6 +569,10 @@ async function checkBrowser(base,dataDir){
   await shot('astra-01-initial-blank.png')
   assert.equal(await p.locator('#sync,#projectSync').count(),0,'cloud sync removed')
   assert(await p.locator('#localState').isVisible(),'local folder sync kept')
+  const css=(selector,name)=>p.locator(selector).evaluate((e,n)=>getComputedStyle(e)[n],name)
+  assert.equal(await css('#bulk','display'),'none','hidden wins over the layout layer')
+  assert.equal(await css('#assign','opacity'),'0.45','disabled state kept under the theme layer')
+  assert.equal(await css('#open','backgroundColor'),'rgb(107, 82, 212)','theme layer applied')
   assert(requested.has('/loaders.js'),'requests recorded')
   assert.deepEqual(loaded([...FBX_MODULES,...GLTF_MODULES]),[],'no model loader at startup')
   await p.setInputFiles('#file',{name:'空.fbx',mimeType:'application/octet-stream',buffer:EMPTY_FBX})
