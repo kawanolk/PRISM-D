@@ -1,0 +1,390 @@
+#visionOpen {
+  color: #7fe3dc;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
+#visionOpen[aria-expanded="true"] {
+  color: #071019;
+  background: #7fe3dc;
+}
+
+#visionPanel {
+  --vision-line: #26364d;
+  --vision-muted: #9aabc2;
+  --vision-aqua: #63ddd4;
+  --vision-lilac: #c0a8ff;
+  --vision-max: 46vh;
+  position: fixed;
+  z-index: 60;
+  top: var(--vision-top, 56px);
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100vh - var(--vision-top, 56px) - 12px);
+  overflow: hidden;
+  color: #e4edf8;
+  background: #0a111ef5;
+  border: 1px solid var(--vision-line);
+  border-radius: 12px;
+  box-shadow: 0 18px 50px #000a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#visionPanel[data-size="compact"] {
+  --vision-max: 32vh;
+  width: min(290px, calc(100vw - 24px));
+}
+
+#visionPanel[data-size="large"] {
+  --vision-max: 68vh;
+  width: min(780px, calc(100vw - 24px));
+}
+
+#visionPanel[data-dock="left"] {
+  right: auto;
+  left: 12px;
+}
+
+#visionPanel [hidden],
+#visionPanel[hidden] {
+  display: none;
+}
+
+#visionPanel[data-size="compact"] :is(#visionLegend, #visionMetrics) {
+  display: none;
+}
+
+#visionPanel * {
+  box-sizing: border-box;
+}
+
+#visionPanel .vision-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 14px;
+  border-bottom: 1px solid var(--vision-line);
+  background: linear-gradient(90deg, #63ddd41f, #c0a8ff1f);
+}
+
+#visionPanel .vision-head strong {
+  flex: 1;
+  font-size: 14px;
+}
+
+#visionPanel .vision-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 14px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #3a4f6d transparent;
+}
+
+#visionPanel .vision-body > * {
+  flex-shrink: 0;
+}
+
+#visionPanel .vision-settings {
+  padding-top: 10px;
+  border-top: 1px solid var(--vision-line);
+}
+
+#visionPanel .vision-settings summary {
+  color: var(--vision-aqua);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#visionPanel .vision-settings > :not(summary) {
+  margin-top: 10px;
+}
+
+#visionPanel .vision-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#visionPanel .vision-actions {
+  align-items: center;
+}
+
+/* Reset the host page styles for labels and inputs inside the panel. */
+#visionPanel label {
+  align-items: normal;
+  justify-content: normal;
+  margin: 0;
+  padding: 0;
+  color: var(--vision-muted);
+  background: none;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+#visionPanel input {
+  flex: none;
+}
+
+#visionPanel .vision-field select {
+  flex: none;
+  width: 100%;
+}
+
+#visionPanel .vision-check input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+
+#visionPanel .vision-range {
+  display: block;
+}
+
+#visionPanel .vision-range input {
+  display: block;
+  clear: both;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+#visionPanel .vision-field {
+  display: flex;
+  flex: 1 1 120px;
+  flex-direction: column;
+  gap: 3px;
+}
+
+#visionPanel .vision-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #e4edf8;
+  cursor: pointer;
+}
+
+#visionPanel .vision-range output {
+  float: right;
+  color: var(--vision-aqua);
+  font-variant-numeric: tabular-nums;
+}
+
+#visionPanel button,
+#visionPanel select {
+  width: auto;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  color: #e4edf8;
+  background: #142034;
+  border: 1px solid #2d405b;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#visionPanel .vision-field select {
+  width: 100%;
+}
+
+#visionPanel button:hover:not(:disabled),
+#visionPanel select:hover {
+  border-color: var(--vision-aqua);
+}
+
+#visionPanel button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+#visionPanel :is(button, select, input):focus-visible {
+  outline: 2px solid var(--vision-lilac);
+  outline-offset: 1px;
+}
+
+#visionPanel #visionRefresh {
+  color: #071019;
+  background: var(--vision-aqua);
+  border-color: var(--vision-aqua);
+  font-weight: 600;
+}
+
+#visionPanel #visionClose {
+  width: 30px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+
+#visionPanel input[type="range"] {
+  display: block;
+  width: 100%;
+  margin: 5px 0 0;
+  padding: 0;
+  accent-color: var(--vision-aqua);
+}
+
+#visionPanel input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--vision-lilac);
+}
+
+#visionPanel p {
+  margin: 0;
+}
+
+#visionPanel .vision-note {
+  color: var(--vision-muted);
+  font-size: 12px;
+}
+
+#visionPanel .vision-note:empty {
+  display: none;
+}
+
+#visionPanel .vision-warning {
+  padding: 7px 10px;
+  color: #ffdf9e;
+  background: #ffc45a17;
+  border-left: 3px solid #ffc45a;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+#visionPanel .vision-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  font-size: 12px;
+}
+
+#visionPanel #visionStatus {
+  flex: 1;
+}
+
+#visionPanel #visionStatus[data-kind="busy"] {
+  color: var(--vision-lilac);
+}
+
+#visionPanel #visionStatus[data-kind="done"] {
+  color: var(--vision-aqua);
+}
+
+#visionPanel #visionStatus[data-kind="error"] {
+  color: #ff9daa;
+}
+
+/* The width is limited by the ratio so tall images fit without distortion. */
+#visionPanel .vision-frame {
+  position: relative;
+  width: min(100%, calc(var(--vision-max) * var(--vision-ratio, 1.5)));
+  margin: 0 auto;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 6px;
+  outline: 1px solid var(--vision-line);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+#visionPanel .vision-frame canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+#visionPanel .vision-frame.is-stale canvas {
+  opacity: .35;
+}
+
+#visionPanel .vision-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#visionPanel .vision-region {
+  position: absolute;
+  background: #63ddd41f;
+  border: 2px dashed #14a89e;
+}
+
+#visionPanel .vision-point {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  color: #140b2b;
+  background: #c0a8ffd9;
+  border: 1px solid #140b2b;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+#visionPanel .vision-previews {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+#visionPanel figure {
+  min-width: 0;
+  margin: 0;
+}
+
+#visionPanel figcaption {
+  margin-bottom: 4px;
+  color: var(--vision-lilac);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#visionPanel #visionMetrics {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+#visionPanel #visionMetrics:empty {
+  display: none;
+}
+
+#visionPanel #visionMetrics dt {
+  color: var(--vision-muted);
+}
+
+#visionPanel #visionMetrics dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+@media (max-width: 520px) {
+  #visionPanel .vision-previews {
+    grid-template-columns: 1fr;
+  }
+}

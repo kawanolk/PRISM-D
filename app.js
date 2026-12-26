@@ -2,6 +2,7 @@ import * as T from 'three'
 import {project,pref,host,api,onLibraryChange,setupProjects,importFile,rust,persistent,switching} from './project.js'
 import {organizer} from './groups.js'
 import {setupReview} from './review.js'
+import {setupVision} from './vision.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {FBXLoader} from 'three/addons/loaders/FBXLoader.js'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
@@ -689,6 +690,7 @@ async function library(auto=false){
  return count
 }
 setupReview({$,panels,title,toast,request:input=>api('review',input)})
+setupVision({panels})
 $('#save').onclick=async()=>{
  if(selectionSaving)return
  const picked=panels.map(p=>({p,a:p.a,token:p.token,digest:p.digest,ok:savable(p)}))
