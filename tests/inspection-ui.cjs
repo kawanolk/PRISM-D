@@ -362,27 +362,64 @@ async function shot(name) {
   if (await dialog().isVisible()) await checkButtons(name);
 }
 
+// CSS背景との合成誤差を避けるため、WebGLの透明な描画結果を直接取り出す。
+// メイン描画はpreserveDrawingBuffer: trueなので、描画後でも読み出せる。
+function readCanvas(node) {
+  const {x, y, width, height} = node.getBoundingClientRect();
+  const state = {
+    rect: {x, y, width, height},
+    buffer: {width: node.width, height: node.height},
+    visible: node.checkVisibility({visibilityProperty: true, opacityProperty: true}),
+    drawn: 0,
+    png: ''
+  };
+  if (!state.visible || !(width > 0 && height > 0 && node.width > 0 && node.height > 0)) return state;
+  state.png = node.toDataURL('image/png');
+  const copy = document.createElement('canvas');
+  copy.width = node.width;
+  copy.height = node.height;
+  const context = copy.getContext('2d', {willReadFrequently: true});
+  context.drawImage(node, 0, 0);
+  const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0) state.drawn += 1;
+  return state;
+}
+
 async function captureStable(side) {
-  const canvas = page.locator(`.${side} canvas:visible`).first();
-  const target = await canvas.count() ? canvas : page.locator(`.${side}`).first();
+  const canvas = page.locator(`.${side} .stage canvas`);
+  await canvas.waitFor({state: 'visible'});
+  await canvas.scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
   let previous = null;
+  let last = '';
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const image = await target.screenshot({timeout: 2 * MINUTE});
-    if (previous?.equals(image)) return image;
-    previous = image;
+    const {png, ...state} = await canvas.evaluate(readCanvas);
+    last = JSON.stringify(state);
+    if (state.drawn > 0) {
+      const image = Buffer.from(png.split(',')[1], 'base64');
+      assert.deepEqual(pngSize(image), state.buffer, `${side}の描画PNGの寸法が違います。`);
+      if (previous?.last === last && previous.image.equals(image)) return {image, rect: state.rect};
+      previous = {image, last};
+    } else {
+      previous = null;
+    }
     await sleep(500);
   }
-  throw new Error(`${side}の描画が静止しません。`);
+  throw new Error(`${side}の描画が空、または静止しません: ${last}`);
 }
 
 async function captureMain(name) {
-  const images = {};
+  const captures = {};
   for (const side of ['A', 'B']) {
-    images[side] = await captureStable(side);
-    fs.writeFileSync(path.join(outDir, `${name}_${side}.png`), images[side]);
+    captures[side] = await captureStable(side);
+    fs.writeFileSync(path.join(outDir, `${name}_${side}.png`), captures[side].image);
+    // CSS背景と合成した見た目は目視用の証拠として残し、画素の一致判定には使わない。
+    await page.locator(`.${side} .stage canvas`).screenshot({
+      path: path.join(outDir, `${name}_composite_${side}.png`),
+      timeout: 2 * MINUTE
+    });
   }
-  return images;
+  return captures;
 }
 
 async function readCamera(name) {
@@ -1184,9 +1221,10 @@ async function testAll(origin) {
     if (camera) assertClose(after, camera);
     else console.log('書き出した条件に視点がないため、カメラは描画だけで比較します。');
     await closeInspection();
-    const images = await captureMain('main_after');
+    const captures = await captureMain('main_after');
     for (const side of ['A', 'B']) {
-      assert.ok(images[side].equals(before[side]), `${side}のメイン描画が変化しました。`);
+      assert.deepEqual(captures[side].rect, before[side].rect, `${side}の表示位置または寸法が変化しました。`);
+      assert.ok(captures[side].image.equals(before[side].image), `${side}のメイン描画が変化しました。`);
     }
   });
   await step('Bの設定画との差分', testArt);
