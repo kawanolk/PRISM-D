@@ -1,5 +1,7 @@
 import {parts, geometry, view, applyView, shoot, artwork} from './inspection-render.js';
 import {project} from './project.js';
+import {installExtras} from './inspection-extra.js';
+import {openDetail} from './inspection-detail.js';
 import {zipSync, strToU8} from './node_modules/three/examples/jsm/libs/fflate.module.js';
 
 const IMAGE_SIZE = 512;
@@ -1080,6 +1082,24 @@ class InspectionDialog {
     this.viewerOrigin = null;
     this.filters = {};
     this.build();
+    const remember = installExtras(this, {
+      projectKey,
+      parts,
+      geometry,
+      matchParts,
+      requireMatches,
+      modelReady,
+      openWorker,
+      download,
+      jsonBlob
+    });
+    this.remember = record => {
+      try {
+        remember(record);
+      } catch (error) {
+        console.warn('検査履歴を保存できませんでした。', error);
+      }
+    };
   }
 
   /* 画面の組み立て */
@@ -1972,6 +1992,7 @@ class InspectionDialog {
       for (const cell of frame.cells) cell.url = URL.createObjectURL(cell.blob);
     }
     this.results[tab] = result;
+    if (result.record) this.remember(result.record);
   }
 
   releaseResult(tab) {
@@ -2083,6 +2104,7 @@ class InspectionDialog {
       return element('article', {class: 'ins-frame'}, [
         element('header', {}, [
           element('h4', {text: frame.label}),
+          button('部位拡大・輪郭解析', () => this.guard(() => openDetail(frame, result.record, this.remember))),
           button('この視点をAに反映', () => this.guard(() => this.applyToA(frame.view)))
         ]),
         grid

@@ -39,6 +39,9 @@
 !/inspection.js
 !/inspection-render.js
 !/inspection-worker.js
+!/inspection-extra.js
+!/inspection-detail.js
+!/inspection-metrics.js
 !/inspection.css
 !/vision.css
 !/groups.js
