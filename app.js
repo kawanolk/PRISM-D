@@ -64,6 +64,28 @@ function customArt(a){
  return a.referenceFile?{url:thumbnail(a),name:a.referenceFile}:localArt.get(a.id)
 }
 const localArt=new Map()
+// B can keep one model's drawing while A changes. Only the owner's id is
+// saved: null pins the next drawing shown and false follows A.
+let pinned
+function readPin(){
+ if(pinned!==undefined)return pinned
+ try{return JSON.parse(sessionStorage.getItem(pref('artPin')))}catch{return null}
+}
+function setPin(value){
+ if(value===pinned)return
+ pinned=value
+ try{sessionStorage.setItem(pref('artPin'),JSON.stringify(value))}catch{}
+}
+function artOwner(model){
+ const id=readPin()
+ if(id===false||id===null)return model
+ const owner=[...files,...items].find(a=>a.id===id)
+ return customArt(owner)?owner:model
+}
+// A new drawing takes over the pin only while its model is still in A.
+function repin(model){
+ if(readPin()!==false&&panels[0].a?.id===model.id)setPin(model.id)
+}
 function clearPanel(p){
  p.token=Symbol()
  p.unload()
@@ -100,7 +122,7 @@ async function compareSource(model){
  repairing=false
  ++reviewRequest
  pick(0)
- clearPanel(b)
+ if(!model||!b.reference)clearPanel(b)
  layout(false)
  if(!linked)$('#link').click()
  if(spin)$('#spin').click()
@@ -113,7 +135,7 @@ async function compareSource(model){
   if(current&&a.busy&&a.loadToken===a.token)loading=a.loading
   else{loading=a.load(model);a.loading=loading;a.loadToken=a.token}
  }
- if(customArt(model))displayLocalArt(model)
+ displayLocalArt(model)
  await loading
  if(request!==reviewRequest||repairing||solo||a.a?.id!==model.id||!a.root)return
  b.digest=a.digest
@@ -198,8 +220,14 @@ function list(){
   const heading=p.el.querySelector('.heading')
   if(p.i===1&&!repairing){
    artButton.hidden=!panels[0].a||panels[0].missing
-   artButton.textContent=p.reference?'設定画を変更':'設定画を開く'
-   restoreArt.hidden=!customArt(panels[0].a)
+   const foreign=p.reference&&p.artId!==panels[0].a?.id,locked=readPin()!==false
+   artButton.textContent=foreign?'A用の画像を選択':p.reference?'設定画を変更':'設定画を開く'
+   artButton.title=foreign?'別の画像を選んでAに関連付け、固定もその画像に切り替えます。固定中の画像はコピーしません':artTitle
+   restoreArt.hidden=foreign||!customArt(panels[0].a)
+   pinButton.hidden=!p.reference
+   pinButton.textContent=locked?'固定中':'固定'
+   pinButton.title=locked?'Aを切り替えてもこの設定画を表示します。押すと固定を外し、モデルごとの設定画に戻します':'Aを切り替えてもこの設定画を表示し続けます'
+   pinButton.setAttribute('aria-pressed',String(locked))
    p.r.domElement.hidden=true
    heading.querySelector('b').textContent=p.reference?'設定画　'+p.stage.querySelector('img')?.alt:'設定画'
    p.msg.textContent=p.reference?'':panels[0].a?'このモデルには設定画がありません':'Aに合わせて設定画を表示します'
@@ -422,7 +450,7 @@ class Panel{
   if(!repairing&&!solo&&!this.i&&panels[1].reference){
    const b=panels[1]
    b.a=a;b.digest=digest
-  }else if(restored&&!repairing&&!solo&&!this.i&&!panels[1].a&&customArt(a)){
+  }else if(restored&&!repairing&&!solo&&!this.i&&!panels[1].a){
    displayLocalArt(a);panels[1].digest=digest
   }
   list()
@@ -436,30 +464,47 @@ class Panel{
  }
 }
 const panels=[new Panel(0),new Panel(1)]
-const artButton=document.createElement('button'),restoreArt=document.createElement('button')
+const artButton=document.createElement('button'),restoreArt=document.createElement('button'),pinButton=document.createElement('button')
 const artFile=document.createElement('input')
 artButton.id='openArt'
-artButton.title=persistent?'この作業の References に設定画をコピーします':'このモデルに手元の設定画を表示します。アプリを閉じると元に戻ります'
-restoreArt.textContent=persistent?'解除':'元に戻す'
+pinButton.id='pinArt'
+const artTitle=persistent?'この作業の References に設定画をコピーします':'このモデルに手元の設定画を表示します。アプリを閉じると元に戻ります'
+restoreArt.textContent=persistent?'関連付けを解除':'元に戻す'
 restoreArt.title=persistent?'保存した画像を残してモデルとの関連付けを外します':'元の設定画に戻します'
 restoreArt.id='restoreArt'
 artFile.type='file'
 artFile.accept='image/png,image/jpeg,image/webp'
 artFile.hidden=true
-panels[1].el.querySelector('.heading .push').after(artButton,restoreArt,artFile)
+panels[1].el.querySelector('.heading .push').after(artButton,pinButton,restoreArt,artFile)
 function displayLocalArt(model){
- const b=panels[1],art=customArt(model)
- clearPanel(b)
+ const b=panels[1],owner=artOwner(model),art=customArt(owner)
+ if(!art){
+  if(b.reference)clearPanel(b)
+  return list()
+ }
+ if(readPin()!==false)setPin(owner.id)
+ // Reuse the element while its drawing is unchanged to avoid flicker.
+ let img=b.reference&&b.stage.querySelector('img')
+ if(!img||img.getAttribute('src')!==art.url){
+  clearPanel(b)
+  img=new Image()
+  img.src=art.url
+  b.stage.append(img)
+ }
+ img.alt=art.name
+ img.dataset.localName=persistent?decodeURIComponent(owner.pic):art.name
  b.a=model
+ b.artId=owner.id
  b.reference=true
  b.digest=panels[0].digest
- const img=new Image()
- img.src=art.url
- img.alt=art.name
- img.dataset.localName=persistent?decodeURIComponent(model.pic):art.name
- b.stage.append(img)
  b.stats.textContent=persistent?'設定画　｜　References に保存済み':'手元の設定画　｜　このウィンドウのみ'
  list()
+}
+pinButton.onclick=()=>{
+ const [a,b]=panels
+ if(transferring||!a.a||!b.reference||repairing||solo)return
+ setPin(readPin()===false?b.artId:false)
+ displayLocalArt(a.a)
 }
 function forgetArt(id){
  const art=localArt.get(id)
@@ -482,22 +527,26 @@ artFile.onchange=async()=>{
  }
  forgetArt(model.id)
  localArt.set(model.id,{url,name:file.name})
+ repin(model)
  displayLocalArt(model)
 }
 async function changeReference(model,file){
  if(transferring)return
  transferring=true
- artButton.disabled=restoreArt.disabled=true
+ artButton.disabled=restoreArt.disabled=pinButton.disabled=true
  try{
-  if(file)await importFile(file,model.id)
-  else if(await api('workspace',{action:'detach',model:model.id})!==true)throw Error('設定画を解除できませんでした')
+  if(file){
+   await importFile(file,model.id)
+   repin(model)
+  }else if(await api('workspace',{action:'detach',model:model.id})!==true)throw Error('設定画を解除できませんでした')
   await library()
   toast(file?'設定画を References に保存しました':'設定画を解除しました。画像は References に残っています')
  }catch(e){toast(e.message)}
- finally{transferring=false;artButton.disabled=restoreArt.disabled=false}
+ finally{transferring=false;artButton.disabled=restoreArt.disabled=pinButton.disabled=false}
 }
 restoreArt.onclick=()=>{
  const model=panels[0].a
+ if(!model||restoreArt.hidden)return
  if(persistent)return changeReference(model)
  forgetArt(model.id)
  compareSource(model)
@@ -671,22 +720,20 @@ async function library(auto=false){
    return
   }
   if(!a||p.a===a)return
-  const artChanged=persistent&&!repairing&&!solo&&!p.i&&(p.a.referenceFile!==a.referenceFile||p.a.picVersion!==a.picVersion)
   if(a.url&&(p.missing||a.fileVersion!==p.a.fileVersion||a.url!==p.a.url)){
    await p.load(a,true)
    if(request!==libraryRequest)return
-  }
-  if(artChanged&&p.a?.id===a.id&&!repairing&&!solo){
-   p.a=a
-   if(customArt(a))displayLocalArt(a)
-   else{clearPanel(panels[1]);list()}
   }
   if(p.a?.id!==a.id)return
   p.a=a;p.heading()
   if(!repairing&&panels[1].reference)panels[1].a=a
   if(!p.root&&p.stage.querySelector('img')&&a.pic)p.stage.querySelector('img').src=thumbnail(a)
  }))
- if(request===libraryRequest)list()
+ if(request!==libraryRequest)return count
+ // The pinned drawing may have changed even when A did not.
+ const [a]=panels
+ if(a.a&&!a.missing&&!repairing&&!solo)displayLocalArt(a.a)
+ else list()
  return count
 }
 setupReview({$,panels,title,toast,request:input=>api('review',input)})
