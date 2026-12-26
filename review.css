@@ -91,3 +91,20 @@
  #savedInfo>div{flex-basis:100%}
  .copyTools{flex-basis:100%;justify-content:center}
 }
+
+#inspectionOpen {
+  color: #a9e5cf;
+}
+
+@media (max-width: 900px) {
+  #bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  #bar > button,
+  #bar > .group {
+    flex: none;
+  }
+}
