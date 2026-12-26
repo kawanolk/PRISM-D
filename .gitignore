@@ -34,6 +34,9 @@
 !/project.js
 !/mtoon.js
 !/review.js
+!/vision.js
+!/vision-worker.js
+!/vision.css
 !/groups.js
 !/vendor/
 !/vendor/three-vrm/
