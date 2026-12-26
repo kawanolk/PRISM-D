@@ -1,0 +1,979 @@
+/* 検査ダイアログ。既存のグローバル指定を打ち消してから、#inspection 内だけで組み立てる。 */
+#inspection,
+#inspection * {
+  all: revert;
+  box-sizing: border-box;
+}
+
+#inspection * {
+  margin: 0;
+}
+
+#inspection [hidden] {
+  display: none !important;
+}
+
+/* ---------- ダイアログ ---------- */
+#inspection {
+  --bg: #171b26;
+  --panel: #1b1f2c;
+  --raised: #242a3a;
+  --field: #11151f;
+  --line: #343a4b;
+  --line-strong: #4b536a;
+  --text: #eceef9;
+  --muted: #b4bbcf;
+  --mint: #72e2ce;
+  --lavender: #cec1ff;
+  --warning: #ffd08a;
+  --danger: #ffa3ac;
+
+  width: min(1320px, calc(100vw - 32px));
+  max-width: none;
+  height: min(920px, calc(100dvh - 32px));
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: dark;
+  accent-color: var(--mint);
+  font: 14px/1.6 'Segoe UI', 'Yu Gothic UI', sans-serif;
+  box-shadow: 0 24px 80px #000a;
+}
+
+#inspection::backdrop {
+  background: #080a12b8;
+}
+
+#inspection .ins-main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ---------- 共通の部品 ---------- */
+#inspection h3 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+#inspection h4 {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+#inspection button {
+  padding: 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#inspection button:hover:not(:disabled) {
+  border-color: var(--lavender);
+  background: #30374b;
+}
+
+#inspection button.ins-primary {
+  border-color: var(--mint);
+  background: var(--mint);
+  color: #0d2420;
+}
+
+#inspection button.ins-primary:hover:not(:disabled) {
+  border-color: #98eedf;
+  background: #98eedf;
+}
+
+#inspection :disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#inspection fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+#inspection fieldset:disabled {
+  opacity: 1;
+}
+
+#inspection label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#inspection label.ins-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+#inspection input:not([type='checkbox']),
+#inspection select,
+#inspection textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+
+#inspection input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+#inspection input[type='file'] {
+  padding: 5px;
+  font-size: 12px;
+}
+
+#inspection ::file-selector-button {
+  margin-right: 8px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+#inspection textarea {
+  resize: vertical;
+}
+
+#inspection :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+#inspection summary {
+  color: var(--lavender);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#inspection .ins-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#inspection .ins-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---------- 見出しとタブ ---------- */
+#inspection .ins-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 18px;
+  background: #131621;
+}
+
+#inspection .ins-head h2 {
+  flex: none;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+#inspection .ins-names {
+  display: flex;
+  flex: 1;
+  gap: 18px;
+  min-width: 0;
+}
+
+#inspection .ins-names > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#inspection .ins-names dt {
+  flex: none;
+  width: 22px;
+  border-radius: 5px;
+  background: #785add;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+#inspection .ins-names > div + div dt {
+  background: #118579;
+}
+
+#inspection .ins-names dd {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#inspection .ins-close {
+  flex: none;
+}
+
+#inspection .ins-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 0 14px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: #131621;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-tabs button {
+  flex: none;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 7px 7px 0 0;
+  background: none;
+  color: var(--muted);
+}
+
+#inspection .ins-tabs button:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text);
+}
+
+#inspection .ins-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--mint);
+  color: var(--mint);
+}
+
+#inspection .ins-tabs button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* ---------- 検査条件 ---------- */
+#inspection .ins-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+#inspection .ins-settings {
+  min-width: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  scrollbar-width: thin;
+}
+
+/* 実行ボタンの固定範囲を、フォーム内から設定欄全体に広げる。 */
+#inspection .ins-settings form {
+  display: contents;
+}
+
+#inspection .ins-group {
+  display: grid;
+  gap: 11px;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+#inspection .ins-group > *,
+#inspection .ins-group > div > * {
+  min-width: 0;
+}
+
+#inspection .ins-group > div {
+  display: grid;
+  gap: 8px;
+}
+
+#inspection .ins-group > .ins-subgroup {
+  gap: 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--lavender);
+}
+
+#inspection .ins-filter-status {
+  color: var(--mint);
+  font-size: 12px;
+}
+
+#inspection .ins-filter-names {
+  max-height: 58px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-filter-choices {
+  display: grid;
+  gap: 4px;
+  max-height: 180px;
+  margin-top: 8px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-filter-choices button {
+  min-width: 0;
+  padding: 5px 8px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#inspection .ins-files {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#inspection .ins-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+#inspection .ins-files span {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-files button {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+#inspection .ins-run {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 0 14px #0006;
+}
+
+#inspection .ins-run button {
+  flex: 1;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+#inspection .ins-run [data-action='cancel'] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+#inspection .ins-saved {
+  padding: 14px 16px;
+}
+
+#inspection .ins-saved > fieldset {
+  display: grid;
+  gap: 11px;
+  margin-top: 12px;
+}
+
+#inspection .ins-import {
+  width: 100%;
+}
+
+/* ---------- 進捗と結果 ---------- */
+#inspection .ins-result {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#inspection .ins-status {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  padding: 11px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+#inspection .ins-status p {
+  min-height: 1.6em;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-status [data-type='warning'] {
+  color: var(--warning);
+}
+
+#inspection .ins-status [data-type='error'] {
+  color: var(--danger);
+}
+
+#inspection progress {
+  width: 100%;
+  height: 8px;
+}
+
+#inspection .ins-output {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 18px 20px 24px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-output > * {
+  flex: none;
+  min-width: 0;
+}
+
+#inspection .ins-guide {
+  display: grid;
+  gap: 14px;
+}
+
+#inspection .ins-guide ol {
+  display: grid;
+  gap: 6px;
+  padding-left: 22px;
+}
+
+#inspection .ins-guide li::marker {
+  color: var(--mint);
+  font-weight: 700;
+}
+
+#inspection .ins-preview {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+#inspection .ins-preview img,
+#inspection .ins-preview canvas {
+  max-width: 100%;
+  max-height: 52dvh;
+  border-radius: 9px;
+  background: #e4e7f0;
+}
+
+#inspection .ins-preview figcaption {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#inspection .ins-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+#inspection .ins-memo {
+  flex: 1 1 280px;
+}
+
+#inspection .ins-summary {
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+
+#inspection .ins-summary dl {
+  display: grid;
+  gap: 5px;
+  max-height: 220px;
+  margin-top: 9px;
+  overflow-y: auto;
+  font-size: 13px;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-summary dl > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 12px;
+}
+
+#inspection .ins-summary dt {
+  color: var(--muted);
+}
+
+#inspection .ins-summary dd {
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-note,
+#inspection .ins-legend {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#inspection .ins-warning {
+  color: var(--warning);
+  font-size: 13px;
+}
+
+#inspection .ins-stale {
+  padding: 9px 13px;
+  border-left: 3px solid var(--warning);
+  border-radius: 5px;
+  background: #342d25;
+  color: var(--warning);
+}
+
+#inspection .ins-empty {
+  padding: 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 9px;
+  color: var(--muted);
+}
+
+/* ---------- 画像の一覧 ---------- */
+#inspection .ins-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+#inspection .ins-frame {
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+#inspection .ins-frame > header > h4 {
+  margin-right: auto;
+}
+
+#inspection .ins-frame > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+#inspection .ins-cells {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 1), minmax(160px, 1fr));
+  gap: 10px;
+  padding: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-cells figure {
+  min-width: 0;
+}
+
+#inspection .ins-cells button.ins-image {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: #e4e7f0;
+  cursor: zoom-in;
+}
+
+#inspection .ins-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+#inspection .ins-cells figcaption {
+  display: grid;
+  gap: 3px;
+  margin-top: 7px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-cells figcaption strong {
+  font-size: 13px;
+}
+
+#inspection .ins-cells figcaption p {
+  font-size: 12px;
+}
+
+/* ---------- 数値と表 ---------- */
+#inspection .ins-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 6px;
+}
+
+#inspection .ins-metrics > div {
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--raised);
+}
+
+#inspection .ins-metrics dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#inspection .ins-metrics dd {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-table-switch,
+#inspection .ins-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#inspection .ins-table-switch button[aria-pressed="true"] {
+  border-color: #8ce0c4;
+  background: #8ce0c4;
+  color: #10233f;
+}
+
+#inspection .ins-row-actions button {
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box {
+  min-width: 0;
+}
+
+#inspection .ins-table-wrap {
+  max-height: 65dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#inspection .ins-table caption {
+  padding: 10px 12px;
+  color: var(--lavender);
+  font-weight: 600;
+  text-align: left;
+}
+
+#inspection .ins-table th,
+#inspection .ins-table td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+#inspection .ins-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#inspection .ins-table tbody th {
+  min-width: 130px;
+  max-width: 220px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-table-box .ins-table {
+  font-size: 12px;
+}
+
+#inspection .ins-table-box .ins-table th,
+#inspection .ins-table-box .ins-table td {
+  padding: 6px 4px;
+}
+
+#inspection .ins-table-box .ins-table td {
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box .ins-table thead th {
+  min-width: 60px;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+#inspection .ins-table-box .ins-table thead th:last-child {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box .ins-table tbody th {
+  min-width: 156px;
+}
+
+#inspection .ins-table-box .ins-table td button {
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#inspection .ins-table-box .ins-samples ul {
+  white-space: normal;
+}
+
+#inspection .ins-table tbody tr:hover {
+  background: #202637;
+}
+
+#inspection .ins-samples ul {
+  max-height: 160px;
+  margin-top: 5px;
+  padding-left: 18px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 150px;
+}
+
+#inspection .ins-bar {
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+#inspection .ins-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--mint);
+}
+
+/* ---------- 画像の拡大表示 ---------- */
+#inspection .ins-viewer {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+#inspection .ins-viewer > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  background: #131621;
+}
+
+#inspection .ins-viewer h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#inspection .ins-viewer > header button {
+  flex: none;
+}
+
+#inspection .ins-viewer-image {
+  position: relative;
+  flex: 1 0 180px;
+  background: #0f121b;
+}
+
+#inspection .ins-viewer-image > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  object-fit: contain;
+}
+
+#inspection .ins-viewer-info {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  max-height: 28dvh;
+  padding: 10px 18px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#inspection .ins-viewer-info:empty {
+  display: none;
+}
+
+#inspection .ins-viewer > footer {
+  flex: none;
+  justify-content: center;
+  padding: 11px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+/* ---------- 狭い画面 ---------- */
+@media (max-width: 860px) {
+  #inspection {
+    width: calc(100vw - 12px);
+    height: calc(100dvh - 12px);
+    border-radius: 10px;
+  }
+
+  #inspection .ins-head {
+    gap: 12px;
+    padding: 9px 12px;
+  }
+
+  #inspection .ins-tabs {
+    padding: 0 6px;
+  }
+
+  /* 全体を一続きでスクロールし、結果の閲覧中も実行と中止を固定表示する。 */
+  #inspection .ins-body {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  #inspection .ins-settings {
+    display: contents;
+  }
+
+  #inspection .ins-body > .ins-result,
+  #inspection .ins-fields,
+  #inspection .ins-run,
+  #inspection .ins-saved {
+    flex: none;
+  }
+
+  #inspection .ins-saved {
+    border-bottom: 1px solid var(--line);
+  }
+
+  #inspection .ins-status {
+    padding: 10px 14px;
+  }
+
+  #inspection .ins-output {
+    flex: none;
+    padding: 14px;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 520px) {
+  #inspection .ins-names {
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  #inspection .ins-frame {
+    padding: 9px;
+  }
+
+  #inspection .ins-summary dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+/* ---------- 高さの低い画面 ---------- */
+@media (max-height: 600px) {
+  #inspection {
+    height: calc(100dvh - 12px);
+  }
+
+  #inspection .ins-head,
+  #inspection .ins-viewer > header,
+  #inspection .ins-viewer > footer {
+    padding-block: 6px;
+  }
+
+  #inspection .ins-tabs button {
+    padding-block: 5px;
+  }
+
+  #inspection .ins-run,
+  #inspection .ins-status {
+    padding-block: 7px;
+  }
+
+  #inspection .ins-run button {
+    padding-block: 6px;
+  }
+}

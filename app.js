@@ -464,6 +464,54 @@ class Panel{
  }
 }
 const panels=[new Panel(0),new Panel(1)]
+// Public inspection API. Nothing is imported or changed until a method is called.
+{
+ const methods=['listModels','loadModel','listParts','getCamera','setCamera','runInspectionSet','submit','getResults','cancel','compare','measureGap','checkCollision','inspect','exportReport']
+ const slots=new Map([['A',0],['a',0],[0,0],['B',1],['b',1],[1,1]])
+ const loadable=a=>!!a.url&&!a.missing&&['GLB','VRM','FBX'].includes(a.ext)
+ const requireReady=()=>{
+  if(!ready)throw Error('アプリの準備が終わっていません。少し待ってからやり直してください。')
+ }
+ const enterRepair=index=>{
+  if(repairing)return
+  ++reviewRequest
+  repairing=true
+  // Outside repair mode panel B only shows the reference of panel A.
+  if(index===1||panels[1].reference||!panels[1].root)clearPanel(panels[1])
+  pick(index)
+  layout(false)
+ }
+ const bridge={
+  listModels(){
+   requireReady()
+   return items.filter(loadable).map(a=>({id:a.id,name:title(a)}))
+  },
+  async loadModel({slot,id}={}){
+   requireReady()
+   if(!slots.has(slot))throw Error('読み込み先にはAまたはBを指定してください。')
+   const index=slots.get(slot),panel=panels[index]
+   const model=typeof id==='string'?items.find(a=>a.id===id&&loadable(a)):null
+   if(!model)throw Error('指定されたIDのモデルがライブラリにありません。')
+   if(panel.busy)throw Error('モデルを読み込み中です。完了してからやり直してください。')
+   enterRepair(index)
+   await panel.load(model)
+   if(panel.a?.id!==model.id)throw Error('別のモデルが選択されたため、読み込みを中断しました。')
+   if(!panel.root||panel.reference)throw Error('モデルを読み込めませんでした。')
+   return {id:model.id,name:title(model)}
+  }
+ }
+ let suite=null
+ const openSuite=()=>{
+  suite??=import('./inspection.js').then(module=>module.getSuite(panels,bridge)).catch(error=>{
+   suite=null
+   throw error
+  })
+  return suite
+ }
+ const publicApi={version:1}
+ for(const name of methods)publicApi[name]=async(...args)=>(await openSuite())[name](...args)
+ Object.defineProperty(window,'PRISMD',{value:Object.freeze(publicApi),enumerable:false})
+}
 const artButton=document.createElement('button'),restoreArt=document.createElement('button'),pinButton=document.createElement('button')
 const artFile=document.createElement('input')
 artButton.id='openArt'

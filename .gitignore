@@ -7,6 +7,7 @@
 !/.gitattributes
 !/.github/
 !/.github/README.md
+!/.github/INSPECTION-API.md
 !/.github/workflows/
 !/.github/workflows/build.yml
 
@@ -36,6 +37,20 @@
 !/review.js
 !/vision.js
 !/vision-worker.js
+!/inspection.js
+!/inspection-render.js
+!/inspection-worker.js
+!/inspection-extra.js
+!/inspection-detail.js
+!/inspection-metrics.js
+!/inspection-surface.js
+!/inspection-scan.js
+!/inspection-dispatch.js
+!/inspection-suite.js
+!/inspection-run.js
+!/inspection-report.js
+!/inspection-desk.js
+!/inspection.css
 !/vision.css
 !/groups.js
 !/vendor/
@@ -47,6 +62,7 @@
 !/scripts/
 !/scripts/build-macos.sh
 !/scripts/bundle-macos.py
+!/scripts/prism-api.cjs
 !/packaging/
 !/packaging/Info.plist
 !/packaging/PRISM-D.ico
