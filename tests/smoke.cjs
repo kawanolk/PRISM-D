@@ -174,6 +174,12 @@ async function checkClient(c,base){
  assert.match(app.headers.get('content-type')||'',/javascript/)
  const appText=await app.text()
  assert.doesNotMatch(appText,/\bimport\b[^;'"]*["']\s*https?:\/\//,'remote import')
+ for(const asset of ['/vision.js','/vision-worker.js','/vision.css','/node_modules/opencv-for-chrome-extensions/opencv.js','/node_modules/lucide/dist/umd/lucide.min.js']){
+  const res=await c.get(asset)
+  assert.equal(res.status,200,`${asset} served`)
+  assert.match(res.headers.get('content-type')||'',asset.endsWith('.css')?/text\/css/:/javascript/,`${asset} content-type`)
+  assert((await res.arrayBuffer()).byteLength>0,`${asset} nonempty`)
+ }
  const wasm=await c.get(WASM)
  assert.equal(wasm.status,200,'wasm served')
  assert.match(wasm.headers.get('content-type')||'',/application\/wasm/,'wasm content-type')

@@ -52,14 +52,8 @@ jobs:
       - name: cargo build (release)
         run: cargo build --locked --release
 
-      - name: Smoke test
-        run: node tests/smoke.cjs "target/release/prism-d.exe"
-
       - name: Install headless Chromium (playwright-core)
         run: npx --no-install playwright-core install chromium
-
-      - name: Browser smoke test (software WebGL)
-        run: node tests/smoke.cjs "target/release/prism-d.exe" --browser
 
       - name: Stage Windows artifact
         shell: pwsh
@@ -73,7 +67,19 @@ jobs:
           $notices = @(Get-ChildItem -Path 'licenses' -Filter '*.txt' -File)
           if ($notices.Count -eq 0) { throw 'licenses/*.txt not found' }
           $notices | Copy-Item -Destination $licenses
+          # Every notice linked from the staged THIRD_PARTY.md must be shipped and nonempty
+          $thirdParty = Get-Content -LiteralPath (Join-Path $stage 'THIRD_PARTY.md') -Raw
+          $links = @([regex]::Matches($thirdParty, '\(licenses/([^/()\s]+\.txt)\)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+          if ($links.Count -eq 0) { throw 'No license links found in THIRD_PARTY.md' }
+          foreach ($name in $links) {
+            $notice = Get-Item -LiteralPath (Join-Path $licenses $name) -ErrorAction SilentlyContinue
+            if (-not $notice -or $notice.Length -eq 0) { throw "Missing or empty license notice 'licenses/$name'" }
+          }
           Get-ChildItem -Recurse $stage | Select-Object FullName
+
+      - name: API and browser smoke test (staged executable, software WebGL)
+        shell: pwsh
+        run: node tests/smoke.cjs (Join-Path $env:RUNNER_TEMP 'prism-d-windows/PRISM-D.exe') --browser
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -113,7 +119,7 @@ jobs:
           test "$(uname -m)" = "x86_64"
 
       - name: Install npm dependencies
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --omit=dev
 
       - name: cargo build (release)
         run: cargo build --locked --release
