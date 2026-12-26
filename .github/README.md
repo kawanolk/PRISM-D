@@ -101,12 +101,15 @@ node tests/smoke.cjs target/release/prism-d
 
 Windows ではテストの実行ファイル名を `target/release/prism-d.exe` にします。ブラウザの操作も確認するには、テスト用 Chromium を用意して `--browser` を追加します。既存の Chrome を使う場合は、実行ファイルのパスを環境変数 `CHROME_PATH` に指定できます。
 
+ビルドと `--browser` なしのテストだけなら、`npm ci --ignore-scripts --omit=dev` で開発用の依存パッケージを省けます。`--browser` を使う前には、`--omit=dev` を付けずにインストールしてください。
+
 ```sh
+npm ci --ignore-scripts
 npx --no-install playwright-core install chromium
 node tests/smoke.cjs target/release/prism-d --browser
 ```
 
-テストは一時ディレクトリに作ったサンプルデータで実行します。[GitHub Actions](workflows/build.yml) はプッシュ時、プルリクエスト時、手動実行時にテストと Windows 版のビルドを行い、結果を Actions の成果物として保存します。自動公開の処理はありません。
+テストは一時ディレクトリに作ったサンプルデータで実行します。[GitHub Actions](workflows/build.yml) はプッシュ時、プルリクエスト時、手動実行時にテストと Windows 版のビルドを行い、結果を Actions の成果物として保存します。Windows では成果物に含める実行ファイルを `--browser` 付きでテストし、API とブラウザの操作をまとめて確認します。Intel Mac では `--omit=dev` でインストールし、ブラウザを使わないテストだけを行います。自動公開の処理はありません。
 
 `--browser` で手元のモデルも試すときは、環境変数 `ASTRA_TEST_FBX` または `ASTRA_TEST_GLB` にファイルの絶対パスを指定します。対応する設定画は `ASTRA_TEST_ART` に指定します。テスト用の作業フォルダにコピーして表示を確認します。
 
