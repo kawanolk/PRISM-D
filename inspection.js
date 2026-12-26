@@ -2,6 +2,8 @@ import {parts, geometry, view, applyView, shoot, artwork} from './inspection-ren
 import {project} from './project.js';
 import {installExtras} from './inspection-extra.js';
 import {openDetail} from './inspection-detail.js';
+import {createSuite} from './inspection-suite.js';
+import {openDesk} from './inspection-desk.js';
 import {zipSync, strToU8} from './node_modules/three/examples/jsm/libs/fflate.module.js';
 
 const IMAGE_SIZE = 512;
@@ -1067,6 +1069,7 @@ async function renderSheets(result, onPage) {
 
 class InspectionDialog {
   constructor(panels) {
+    this.panels = panels;
     [this.a, this.b] = panels;
     this.tab = DEFAULTS.tab;
     this.savedView = null;
@@ -1100,9 +1103,28 @@ class InspectionDialog {
         console.warn('検査履歴を保存できませんでした。', error);
       }
     };
+    this.addSuiteButton();
   }
 
   /* 画面の組み立て */
+
+  addSuiteButton() {
+    const button = document.createElement('button');
+    button.id = 'insSuiteOpen';
+    button.type = 'button';
+    button.textContent = '一括検査';
+    button.onclick = () => this.guard(() => {
+      const api = window.PRISMD || getSuite(this.panels);
+      return openDesk(api, projectKey());
+    });
+
+    const vertices = this.dialog.querySelector('#insVertices');
+    if (vertices) {
+      vertices.after(button);
+    } else {
+      this.dialog.querySelector('.ins-head')?.append(button);
+    }
+  }
 
   build() {
     this.dialog = element('dialog', {
@@ -2539,6 +2561,39 @@ class InspectionDialog {
       if (!this.closed) this.setExporting(false);
     }
   }
+}
+
+const suites = new WeakMap();
+
+export function getSuite(panels, bridge) {
+  if (!Array.isArray(panels) || !panels[0]) {
+    throw new Error('検査するパネルがありません。');
+  }
+
+  let entry = suites.get(panels);
+  if (!entry) {
+    const created = {bridge: null, suite: null};
+    const helpers = {
+      matchParts,
+      requireMatches,
+      openWorker,
+      listModels: () => created.bridge ? created.bridge.listModels() : [],
+      loadModel: async options => {
+        if (!created.bridge) {
+          throw new Error('この環境ではライブラリからモデルを読み込めません。');
+        }
+        return created.bridge.loadModel(options);
+      }
+    };
+    created.suite = createSuite(panels, helpers);
+    suites.set(panels, created);
+    entry = created;
+  }
+
+  if (bridge) {
+    entry.bridge = bridge;
+  }
+  return entry.suite;
 }
 
 export function openInspection(panels) {

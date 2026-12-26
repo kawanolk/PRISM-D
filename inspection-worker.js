@@ -31,11 +31,18 @@ const SIGHT_SIZE = 512;
 const MAX_SIGHT_TRIANGLES = 100000000;
 const MAX_SIGHT_PIXELS = 1000000000;
 
+// 遮蔽マップで見えている部分に使う色(青緑)。遮蔽側の色はこの色相を避ける。
+const VISIBLE_COLOR = [20, 184, 166];
+const OWNER_NONE = -2;
+const OWNER_VISIBLE = -1;
+// 遮蔽マップは1枚で最大1MiBになるため、返す枚数を制限する。
+const MAX_OCCLUSION_MAPS = 8;
+
 function inspect(data) {
   if (!data || typeof data !== 'object') {
     throw new Error('検査データがありません。');
   }
-  if (!['mesh', 'cross', 'sight'].includes(data.kind)) {
+  if (!['mesh', 'cross', 'sight', 'occlusion'].includes(data.kind)) {
     throw new Error('検査の種類が正しくありません。');
   }
   if (!Array.isArray(data.meshes)) {
@@ -75,6 +82,9 @@ function inspect(data) {
   }
   if (data.kind === 'cross') {
     return inspectCross(a, b, selfOnly);
+  }
+  if (data.kind === 'occlusion') {
+    return inspectOcclusion(a, b, data.angles);
   }
   return inspectSight(a, b, data.angles, triangles);
 }
@@ -907,6 +917,158 @@ function inspectSight(a, b, angles, triangles) {
   return { kind: 'sight', rows };
 }
 
+/* ---------- 遮蔽の内訳 ---------- */
+
+function inspectOcclusion(targets, blockers, angles) {
+  if (!Array.isArray(angles) || angles.length === 0) {
+    throw new Error('検査する角度を1つ以上指定してください。');
+  }
+  for (const angle of angles) {
+    if (!angle || !Number.isFinite(angle.yaw) || !Number.isFinite(angle.pitch)) {
+      throw new Error('角度は有限の数値で指定してください。');
+    }
+  }
+
+  // 遮蔽側は対象メッシュごとに描き直すため、その回数分を負荷に含める。
+  const passes = targets.length * angles.length;
+  const work =
+    countTriangles(targets) * angles.length + countTriangles(blockers) * passes;
+  if (work > MAX_SIGHT_TRIANGLES || passes * SIGHT_SIZE * SIGHT_SIZE > MAX_SIGHT_PIXELS) {
+    throw new Error('メッシュ数と角度数の組み合わせが多すぎます。対象か角度を減らしてください。');
+  }
+
+  const size = SIGHT_SIZE * SIGHT_SIZE;
+  const targetDepth = new Float64Array(size);
+  const blockerDepth = new Float64Array(size);
+  const owners = new Int32Array(size);
+  const counts = new Uint32Array(blockers.length);
+  const colors = blockers.map((_, index) => blockerColor(index));
+  const budget = { pixels: 0 };
+  const rows = [];
+  const maps = [];
+  let omittedMaps = 0;
+
+  for (const mesh of targets) {
+    for (const { yaw, pitch } of angles) {
+      const view = createView([mesh], yaw, pitch);
+      let pixels = 0;
+      let visible = 0;
+      counts.fill(0);
+
+      if (view) {
+        const length = view.width * view.height;
+        targetDepth.fill(-Infinity, 0, length);
+        blockerDepth.fill(-Infinity, 0, length);
+        owners.fill(OWNER_NONE, 0, length);
+        rasterize(mesh, view, targetDepth, budget);
+        blockers.forEach((blocker, index) => {
+          rasterize(blocker, view, blockerDepth, budget, owners, index);
+        });
+
+        for (let i = 0; i < length; i++) {
+          if (targetDepth[i] === -Infinity) {
+            owners[i] = OWNER_NONE;
+            continue;
+          }
+          pixels++;
+          if (targetDepth[i] >= blockerDepth[i] - view.tolerance) {
+            visible++;
+            owners[i] = OWNER_VISIBLE;
+          } else {
+            counts[owners[i]]++;
+          }
+        }
+        // 画像は対象と角度の組ごとに、上限の枚数まで作る。
+        if (pixels > 0) {
+          if (maps.length < MAX_OCCLUSION_MAPS) {
+            maps.push({ rowIndex: rows.length, image: paintOcclusion(view, owners, colors) });
+          } else {
+            omittedMaps++;
+          }
+        }
+      }
+
+      rows.push({
+        id: mesh.id,
+        name: meshName(mesh),
+        yaw,
+        pitch,
+        pixels,
+        visible,
+        percent: pixels > 0 ? (visible / pixels) * 100 : null,
+        blockers: blockers
+          .map((blocker, index) => ({
+            id: blocker.id,
+            name: meshName(blocker),
+            pixels: counts[index],
+            percent: pixels > 0 ? (counts[index] / pixels) * 100 : null,
+            color: toHex(colors[index]),
+          }))
+          .filter((blocker) => blocker.pixels > 0)
+          .sort((left, right) => right.pixels - left.pixels),
+      });
+    }
+  }
+
+  const warnings = [
+    `結果は最大${SIGHT_SIZE}×${SIGHT_SIZE}画素の平行投影による近似値です。`,
+    '遮蔽として数えるのは、同じモデル内で「相手」に指定した部品だけです。検査対象同士の重なりや、選択していない部品は含みません。',
+    '遮蔽の画像は、部品と角度ごとに切り出した別々の投影です。カメラ表示の縮尺とは異なり、画像同士で大きさや位置を比べることはできません。',
+    '材質やテクスチャの透明度は考慮せず、すべて不透明として扱います。',
+  ];
+  if (rows.some((row) => row.pixels === 0)) {
+    warnings.push('画素を取得できなかった対象と角度があり、その割合は算出していません。');
+  }
+  if (omittedMaps > 0) {
+    warnings.push(
+      `遮蔽の画像は${MAX_OCCLUSION_MAPS}枚までです。残り${omittedMaps}枚は省略しましたが、数値はすべて集計しています。`,
+    );
+  }
+  // image は互換性のために残した、最初の画像への参照。
+  const image = maps.length > 0 ? maps[0].image : null;
+  return { kind: 'occlusion', rows, image, maps, warnings };
+}
+
+function countTriangles(meshes) {
+  return meshes.reduce((total, mesh) => total + mesh.index.length / 3, 0);
+}
+
+function meshName(mesh) {
+  return typeof mesh.name === 'string' && mesh.name ? mesh.name : `メッシュ ${mesh.id}`;
+}
+
+function paintOcclusion(view, owners, colors) {
+  const { width, height } = view;
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let row = 0; row < height; row++) {
+    // 検査用バッファは下から上、画像は上から下に並ぶ。
+    const imageRow = height - 1 - row;
+    for (let column = 0; column < width; column++) {
+      const owner = owners[row * width + column];
+      if (owner === OWNER_NONE) continue;
+      const color = owner === OWNER_VISIBLE ? VISIBLE_COLOR : colors[owner];
+      data.set(color, (imageRow * width + column) * 4);
+    }
+  }
+  return { width, height, data };
+}
+
+function blockerColor(index) {
+  // 黄金比で色相を散らし、青緑付近(140〜210度)を避ける。
+  const hue = (210 + ((index * 0.618033988749895) % 1) * 290) % 360;
+  const lightness = [0.5, 0.4, 0.6][index % 3];
+  const chroma = 0.8 * Math.min(lightness, 1 - lightness);
+  return [0, 8, 4].map((offset) => {
+    const k = (offset + hue / 30) % 12;
+    const value = lightness - chroma * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(value * 255);
+  });
+}
+
+function toHex(color) {
+  return `#${color.map((value) => value.toString(16).padStart(2, '0')).join('')}`;
+}
+
 function createView(meshes, yaw, pitch) {
   const yawRadians = (yaw * Math.PI) / 180;
   const pitchRadians = (pitch * Math.PI) / 180;
@@ -957,7 +1119,8 @@ function createView(meshes, yaw, pitch) {
   };
 }
 
-function rasterize(mesh, view, buffer, budget) {
+// owners を渡すと、最も手前の面を持つメッシュの番号(owner)も画素ごとに記録する。
+function rasterize(mesh, view, buffer, budget, owners = null, owner = 0) {
   const { p, index } = mesh;
   const { axes, scale, width, height, offsetX, offsetY, minDepth, tolerance } = view;
   const [right, up, toward] = axes;
@@ -1024,7 +1187,10 @@ function rasterize(mesh, view, buffer, budget) {
         if (depth < minZ) depth = minZ;
         else if (depth > maxZ) depth = maxZ;
         const pixel = row * width + column;
-        if (depth > buffer[pixel]) buffer[pixel] = depth;
+        if (depth > buffer[pixel]) {
+          buffer[pixel] = depth;
+          if (owners !== null) owners[pixel] = owner;
+        }
       }
     }
   }

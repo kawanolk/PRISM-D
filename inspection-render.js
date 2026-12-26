@@ -6,7 +6,39 @@ const MIN_SIZE = 256;
 const MAX_SIZE = 800;
 const CAMERA_DISTANCE = 10;
 const MAX_PITCH = 89.99;
-const MODES = ['color', 'clay', 'wire'];
+const MODES = ['color', 'clay', 'wire', 'mask', 'albedo', 'grid'];
+const FLAT_MODES = ['mask', 'albedo', 'grid'];
+
+// 陰影なしの表示へ引き継ぐ、描画結果に関わる設定。
+const ALBEDO_KEYS = [
+  'map',
+  'alphaMap',
+  'opacity',
+  'transparent',
+  'alphaTest',
+  'alphaHash',
+  'alphaToCoverage',
+  'premultipliedAlpha',
+  'vertexColors',
+  'side',
+  'forceSinglePass',
+  'blending',
+  'blendSrc',
+  'blendDst',
+  'blendEquation',
+  'blendSrcAlpha',
+  'blendDstAlpha',
+  'blendEquationAlpha',
+  'depthTest',
+  'depthWrite',
+  'depthFunc',
+  'colorWrite',
+  'polygonOffset',
+  'polygonOffsetFactor',
+  'polygonOffsetUnits',
+  'clippingPlanes',
+  'clipIntersection',
+];
 
 const LIGHTS = {
   normal: { position: [-3.3, 5, 5.8], key: 2.57, fill: 0.59 },
@@ -142,18 +174,49 @@ function readUv(attribute, vertexCount) {
   return uv;
 }
 
-export function geometry(p, ids) {
+// 信頼できる通常のスキンだけを返す。不正な値があれば null とする。
+function readSkin(mesh, vertexCount) {
+  const bones = mesh.skeleton?.bones;
+  const skinIndex = mesh.geometry.getAttribute('skinIndex');
+  const skinWeight = mesh.geometry.getAttribute('skinWeight');
+  if (!mesh.isSkinnedMesh || !bones?.length || !skinIndex || !skinWeight) return null;
+  if (skinIndex.itemSize !== 4 || skinWeight.itemSize !== 4) return null;
+  if (skinIndex.count !== vertexCount || skinWeight.count !== vertexCount) return null;
+
+  const joints = new Uint32Array(vertexCount * 4);
+  const weights = new Float32Array(vertexCount * 4);
+  for (let i = 0; i < vertexCount; i += 1) {
+    for (let c = 0; c < 4; c += 1) {
+      const weight = skinWeight.getComponent(i, c);
+      if (!Number.isFinite(weight) || weight < 0) return null;
+      // 重みのない枠の番号は使われないため、0 のままにする。
+      if (weight === 0) continue;
+
+      const joint = skinIndex.getComponent(i, c);
+      if (!Number.isInteger(joint) || joint < 0 || joint >= bones.length) return null;
+      joints[i * 4 + c] = joint;
+      weights[i * 4 + c] = weight;
+    }
+  }
+  // 名前のないボーンは対応付けできないため、スキン全体を比較対象から外す。
+  if (bones.some((bone) => !bone?.name)) return null;
+  const names = bones.map((bone) => bone.name);
+  return { names, joints, weights };
+}
+
+// 表示用の平行移動と拡縮だけを表す行列。回転は含めない。
+function displayMatrix(p) {
+  const matrix = new T.Matrix4().compose(p.root.position, new T.Quaternion(), p.root.scale);
+  if (p.root.parent) matrix.premultiply(p.root.parent.matrixWorld);
+  return matrix;
+}
+
+export function geometry(p, ids, withSkin = false) {
   p.scene.updateMatrixWorld(true);
   p.root.updateMatrixWorld(true);
 
   // 表示用の平行移動と拡縮だけを外し、回転は残す。
-  const removeDisplay = new T.Matrix4().compose(
-    p.root.position,
-    new T.Quaternion(),
-    p.root.scale,
-  );
-  if (p.root.parent) removeDisplay.premultiply(p.root.parent.matrixWorld);
-  removeDisplay.invert();
+  const removeDisplay = displayMatrix(p).invert();
 
   let totalVertices = 0;
   return selectParts(p, ids).map(({ id, name, mesh }) => {
@@ -184,6 +247,7 @@ export function geometry(p, ids) {
       p: positions,
       index: readIndex(mesh, name, vertexCount, matrix.determinant() < 0),
       uv: readUv(mesh.geometry.getAttribute('uv'), vertexCount),
+      ...(withSkin ? { skin: readSkin(mesh, vertexCount) } : {}),
     };
   });
 }
@@ -288,7 +352,116 @@ function createCamera(p, { yaw, pitch, focus, span }) {
   return camera;
 }
 
-function prepareObjects(p, mode, ids, changes) {
+// geometry() と同じ座標の [x, y, z, 距離mm] を、shoot() の画像上の位置へ変換する。
+export function projectHeat(p, view, heat, size = 512) {
+  checkView(view);
+  const pixels = outputSize(size);
+  p.scene.updateMatrixWorld(true);
+
+  const camera = createCamera(p, view);
+  const display = displayMatrix(p);
+  const point = new T.Vector3();
+  const result = [];
+  for (const [x, y, z, distanceMm] of heat) {
+    point.set(x, y, z).applyMatrix4(display).project(camera);
+    // 不正な値も、この比較で除かれる。
+    if (!(Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1)) continue;
+    result.push([((point.x + 1) / 2) * pixels, ((1 - point.y) / 2) * pixels, distanceMm]);
+  }
+  return result;
+}
+
+function createGridTexture() {
+  const size = 512;
+  const cells = 8;
+  const cell = size / cells;
+  const { canvas, context } = createCanvas(size);
+
+  for (let y = 0; y < cells; y += 1) {
+    for (let x = 0; x < cells; x += 1) {
+      context.fillStyle = (x + y) % 2 ? '#8fb4d9' : '#f4f4f4';
+      context.fillRect(x * cell, y * cell, cell, cell);
+    }
+  }
+  context.strokeStyle = '#1d3557';
+  context.lineWidth = 3;
+  context.beginPath();
+  for (let i = 1; i < cells; i += 1) {
+    context.moveTo(i * cell, 0);
+    context.lineTo(i * cell, size);
+    context.moveTo(0, i * cell);
+    context.lineTo(size, i * cell);
+  }
+  context.stroke();
+  context.strokeStyle = '#d62828';
+  context.lineWidth = 12;
+  context.strokeRect(0, 0, size, size);
+
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.wrapS = T.RepeatWrapping;
+  texture.wrapT = T.RepeatWrapping;
+  texture.repeat.set(4, 4);
+  return texture;
+}
+
+function createAlbedoMaterial(source) {
+  const material = new T.MeshBasicMaterial({ toneMapped: false, fog: false });
+  if (source.color?.isColor) material.color.copy(source.color);
+  for (const key of ALBEDO_KEYS) {
+    if (source[key] !== undefined) material[key] = source[key];
+  }
+  return material;
+}
+
+// 照明を使わない一時的なマテリアルを用意し、破棄できるよう resources に記録する。
+function createFlatMaterials(p, mode, resources) {
+  const cache = new Map();
+  const track = (resource) => {
+    resources.push(resource);
+    return resource;
+  };
+  const cached = (key, create) => {
+    if (!cache.has(key)) cache.set(key, track(create()));
+    return cache.get(key);
+  };
+  const solid = (color, map = null) =>
+    new T.MeshBasicMaterial({
+      color,
+      map,
+      side: T.DoubleSide,
+      toneMapped: false,
+      fog: false,
+    });
+
+  const hidden = () => cached('hidden', () => new T.MeshBasicMaterial({ visible: false }));
+  const gridTexture = () =>
+    cached('texture', () => {
+      const texture = createGridTexture();
+      texture.anisotropy = Math.min(8, p.r.capabilities.getMaxAnisotropy());
+      return texture;
+    });
+
+  const replace = (source, hasUv) => {
+    if (!source || source.visible === false || isOutline(source)) return hidden();
+    if (mode === 'mask') return cached('mask', () => solid(0x000000));
+    if (mode === 'albedo') return cached(source, () => createAlbedoMaterial(source));
+    if (!hasUv) return cached('missing', () => solid(0xd8a0c8));
+    return cached('grid', () => solid(0xffffff, gridTexture()));
+  };
+
+  return (mesh) => {
+    const source = colorMaterial(mesh);
+    const uv = mesh.geometry.getAttribute('uv');
+    const position = mesh.geometry.getAttribute('position');
+    const hasUv = Boolean(uv && position && uv.count >= position.count);
+    return Array.isArray(source)
+      ? source.map((material) => replace(material, hasUv))
+      : replace(source, hasUv);
+  };
+}
+
+function prepareObjects(p, mode, ids, changes, resources) {
   const inRoot = new Set();
   p.root.traverse((object) => inRoot.add(object));
 
@@ -297,12 +470,15 @@ function prepareObjects(p, mode, ids, changes) {
     : null;
   const geometries = new Set([...(selected ?? [])].map((mesh) => mesh.geometry));
   const override = { clay: p.clay, wire: p.wire }[mode];
+  const flat = FLAT_MODES.includes(mode) ? createFlatMaterials(p, mode, resources) : null;
+  const meshesOnly = mode === 'mask' || mode === 'grid';
   const reveal = [];
 
   p.scene.traverse((object) => {
     if (!isRenderable(object)) return;
     const outline = object.isMesh && isOutlineMesh(object);
-    let shown = inRoot.has(object) && !(outline && override);
+    let shown = inRoot.has(object) && !(outline && (override || flat));
+    if (meshesOnly && !object.isMesh) shown = false;
 
     if (shown && selected) {
       shown = outline
@@ -313,7 +489,10 @@ function prepareObjects(p, mode, ids, changes) {
 
     // visible と違い、レイヤーなら子の表示に影響しない。
     if (!shown) changes.set(object.layers, 'mask', 0);
-    else if (object.isMesh) changes.set(object, 'material', override ?? colorMaterial(object));
+    else if (object.isMesh) {
+      const material = flat ? flat(object) : (override ?? colorMaterial(object));
+      changes.set(object, 'material', material);
+    }
   });
 
   for (const object of reveal) {
@@ -445,13 +624,14 @@ export function shoot(p, options) {
   const previousFace = renderer.getActiveCubeFace();
   const previousLevel = renderer.getActiveMipmapLevel();
   const changes = createChanges();
+  const resources = [];
   let target = null;
   let rendered;
 
   try {
     p.scene.updateMatrixWorld(true);
     const camera = createCamera(p, { yaw, pitch, focus, span });
-    prepareObjects(p, mode, ids, changes);
+    prepareObjects(p, mode, ids, changes, resources);
     prepareLights(p, mode, light, camera, changes);
     changes.set(p.scene, 'background', new T.Color(0xffffff));
     changes.set(p.scene, 'overrideMaterial', null);
@@ -466,6 +646,7 @@ export function shoot(p, options) {
     p.scene.updateMatrixWorld(true);
     renderer.setRenderTarget(previousTarget, previousFace, previousLevel);
     target?.dispose();
+    for (const resource of resources) resource.dispose();
     if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
   }
 
