@@ -14,6 +14,8 @@ const ASSETS: &[&str] = &[
     "project.js",
     "groups.js",
     "loaders.js",
+    "textures.js",
+    "bounds.js",
     "mtoon.js",
     "review.js",
     "vision.js",

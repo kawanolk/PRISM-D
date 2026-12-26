@@ -71,6 +71,17 @@ function switchTo(id){
  location.reload()
 }
 
+// The lightweight preview is a property of the page address. Every model on a
+// page therefore has the same quality, and a plain start is always full quality.
+export const lite=new URLSearchParams(location.search).get('preview')==='1'
+export function switchQuality(){
+ switching=true
+ const url=new URL(location.href)
+ if(lite)url.searchParams.delete('preview')
+ else url.searchParams.set('preview','1')
+ location.replace(url)
+}
+
 function suggestedName(){
  const now=new Date()
  const two=n=>String(n).padStart(2,'0')

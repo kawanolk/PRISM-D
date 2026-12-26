@@ -1,11 +1,13 @@
 import * as T from 'three'
-import {pref,host,api,onLibraryChange,setupProjects,importFile,persistent,switching} from './project.js'
+import {pref,host,api,onLibraryChange,setupProjects,importFile,persistent,switching,lite,switchQuality} from './project.js'
 import {organizer} from './groups.js'
 import {setupReview} from './review.js'
 import {setupVision} from './vision.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {hasToon,toonLights} from './mtoon.js'
 import {modelParser} from './loaders.js'
+import {ownedImages,PREVIEW_SIDE} from './textures.js'
+import {exactBounds} from './bounds.js'
 const $=s=>document.querySelector(s),icons=()=>lucide.createIcons(),icon=n=>'<i data-lucide="'+n+'"></i>',esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const types={texture:'テクスチャ',rig_model:'リグ',multiview_to_model:'四面図',uv_unwrap:'UV展開',import_model:'インポート',segment_model:'分割',local:'ローカル'}
 let items=[],files=[],visibleItems=[],active=0,filter='all',linked=true,spin=false,solo=false,copying=false,timeout
@@ -53,7 +55,7 @@ function loadedPanel(p){return !!p.a&&!p.busy&&!!p.ready&&p.ready.id===p.a.id&&p
 function savable(p){return loadedPanel(p)&&!p.reference&&!p.a.file&&!!p.a.url&&!!p.a.fileVersion&&items.some(a=>a.id===p.a.id&&a.url===p.a.url&&a.fileVersion===p.a.fileVersion)}
 function updateControls(){
  $('#swap').disabled=panels.some(p=>!p.a)
- $('#save').disabled=!panels.every(savable)
+ $('#save').disabled=lite||!panels.every(savable)
 }
 // The standard library keeps its temporary drawings in this window.
 function customArt(a){
@@ -84,7 +86,7 @@ function repin(model){
  if(readPin()!==false&&panels[0].a?.id===model.id)setPin(model.id)
 }
 function clearPanel(p){
- p.token=Symbol()
+ p.supersede()
  p.unload()
  p.a=null
  p.digest=p.ready=null
@@ -97,7 +99,7 @@ function clearPanel(p){
 // A previously loaded file was removed or renamed. Drop its scene and
 // readiness but keep the id, so the same model reloads when it comes back.
 function missingModel(p,a){
- p.token=Symbol()
+ p.supersede()
  p.unload()
  if(a)p.a=a
  p.digest=p.ready=null
@@ -138,6 +140,7 @@ async function compareSource(model){
  b.digest=a.digest
  angle(0)
 }
+const liteBlocked='軽量プレビューでは使えません。通常品質に戻してください'
 let savingAdoption=false
 const resolvedDigests=new WeakMap()
 function adoptionChanged(a){
@@ -165,12 +168,13 @@ function adoptButton(a){
  btn.title=changed?title(a)+' の現在のファイルは採用時の内容（SHA-256）と異なります。押すと採用の解除を確認します':title(a)+(a.adopted?' の採用を解除':' を採用')
  if(changed)btn.setAttribute('aria-label','採用後に変更：'+title(a)+' の現在のファイルは採用時の内容と異なります。押すと採用の解除を確認します')
  btn.setAttribute('aria-pressed',String(!!a.adopted))
- btn.disabled=savingAdoption
+ btn.disabled=savingAdoption||lite
+ if(lite)btn.title=liteBlocked
  btn.onclick=e=>{e.stopPropagation();choosePart(a)}
  return btn
 }
 function choosePart(a){
- if(savingAdoption)return
+ if(savingAdoption||lite)return
  const previous=items.find(x=>x.adopted&&x.slot===a.slot)
  const remove=previous?.id===a.id
  const save=async()=>{
@@ -289,7 +293,7 @@ function list(){
  else if(!rows.length)$('#list').innerHTML='<div class="empty">'+(hidden&&!scope.length?'非表示にした項目はありません。':filter==='local'&&!scope.length?'Models フォルダに GLB・FBX を保存すると、ここに表示されます。':filter==='adopted'&&!scope.length?'採用したモデルはまだありません。一覧で「採用」を押すと、ここに表示されます。':'該当するモデルがありません')+'</div>'
  icons()
 }
-function pick(i){if(!repairing)i=0;active=i;panels.forEach((p,j)=>p.el.classList.toggle('active',i==j))}
+function pick(i){if(!repairing)i=0;active=i;panels.forEach((p,j)=>p.el.classList.toggle('active',i==j));if(spin)requestRender()}
 function mirror(p){
  if(!linked||solo||copying)return
  copying=true
@@ -298,17 +302,29 @@ function mirror(p){
  copying=false
 }
 const modes=[['palette','質感'],['box','形状'],['waypoints','ワイヤー'],['bone','骨格']]
-function release(o){
+// Frees a model that is no longer shown. `images` holds the bitmaps that only
+// this load decoded, including those no material ended up using.
+function release(o,images){
  const all=new Set()
- o?.traverse(m=>{m.geometry?.dispose();m.skeleton?.dispose();if(m.material)for(const mat of [m.userData.original||m.material].flat())all.add(mat)})
+ o?.traverse(m=>{m.geometry?.dispose();m.skeleton?.dispose();if(m.isInstancedMesh)m.dispose();if(m.material)for(const mat of [m.userData.original||m.material].flat())all.add(mat)})
  const textures=new Set()
  all.forEach(mat=>{
-  for(const t of [...Object.values(mat),mat.map,mat.shadeMultiplyTexture,mat.shadingShiftTexture])if(t?.isTexture)textures.add(t)
+  // MToon keeps its textures in uniforms.
+  for(const t of [...Object.values(mat),...Object.values(mat.uniforms||{}).map(u=>u?.value)])if(t?.isTexture)textures.add(t)
   mat.dispose()
  })
  textures.forEach(t=>t.dispose())
+ images?.dispose()
 }
+// Frames are drawn on demand: setting `dirty` on a panel requests one, and
+// auto rotation keeps requesting them while it runs.
+const SPIN_INTERVAL=1000/(lite?30:60),SPIN_MAX_STEP=250
+let frame=0,spinLast=null,spinDue=0
+function requestRender(){frame||=requestAnimationFrame(render)}
 class Panel{
+ #dirty=false
+ get dirty(){return this.#dirty}
+ set dirty(value){this.#dirty=value;if(value)requestRender()}
  constructor(i){
  this.i=i;this.letter='AB'[i]
  const el=this.el=document.createElement('section');el.className=this.letter;$('#views').append(el)
@@ -324,6 +340,8 @@ class Panel{
  buttons[3].onclick=()=>{if(!this.root)return;let q=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.PI/2);this.root.position.applyQuaternion(q);this.root.quaternion.premultiply(q);this.dirty=true}
  const r=this.r=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})
  r.setPixelRatio(Math.min(2,devicePixelRatio));this.stage.append(r.domElement)
+ r.domElement.addEventListener('webglcontextrestored',()=>this.dirty=true)
+ if(lite){this.tag=document.createElement('div');this.tag.className='previewTag';this.tag.hidden=true;this.stage.append(this.tag)}
  this.scene=new T.Scene();this.cam=new T.OrthographicCamera(-1,1,1,-1,.01,100);this.cam.position.z=5
  const key=new T.DirectionalLight(0xfff7f0,1.85),rim=new T.DirectionalLight(0xdbe5ff,1.7)
  key.position.set(4,6,4);rim.position.set(-4,2,-3);const fill=new T.DirectionalLight(0xfffaff,.68);fill.position.set(-1,0,4);this.scene.add(new T.HemisphereLight(0xffffff,0xb3b5d3,1.8),key,rim,fill)
@@ -364,15 +382,21 @@ class Panel{
  if(this.helper)this.helper.visible=j==3
  this.dirty=true
  }
+ // Makes any running load stale and stops its network read.
+ supersede(){
+ this.network?.abort();this.network=null
+ return this.token=Symbol()
+ }
  unload(){
- if(this.root){this.scene.remove(this.root);release(this.root);this.root=null}
+ if(this.root){this.scene.remove(this.root);release(this.root,this.images);this.root=this.images=null}
+ if(this.tag)this.tag.hidden=true
  if(this.helper){this.scene.remove(this.helper);this.helper.dispose();this.helper=null}
  this.stage.querySelector('img')?.remove()
  }
  async load(a,updating=false){
  if(!a||this.i&&!repairing)return
  localStorage.removeItem(pref('astraBlank'))
- const token=this.token=Symbol()
+ const token=this.supersede()
  this.busy=true
  if(!updating){
  this.ready=null
@@ -390,18 +414,27 @@ class Panel{
  this.stats.textContent=reason
  }
  if(!a.url)return preview(a.pic?'プレビュー画像のみ · 3D表示には書き出しが必要です':'モデル情報のみ · 3Dファイル未取得')
+ const network=this.network=new AbortController(),images=ownedImages()
+ let made=null,shown=false
  try{
  const manager=new T.LoadingManager()
- manager.setURLModifier(u=>u.startsWith('blob:')||u.startsWith('data:')||u.startsWith('/node_modules/')||u===a.url?u:'')
+ manager.setURLModifier(u=>{
+  if(u.startsWith('blob:'))images.addUrl(u)
+  return u.startsWith('blob:')||u.startsWith('data:')||u.startsWith('/node_modules/')||u===a.url?u:''
+ })
  manager.onLoad=()=>this.dirty=true
- const bytes=a.file?await a.file.arrayBuffer():await fetch(a.url,{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('file');return r.arrayBuffer()})
+ const read=async()=>{
+  const bytes=a.file?await a.file.arrayBuffer():await fetch(a.url,{cache:'no-store',signal:network.signal}).then(r=>{if(!r.ok)throw Error('file');return r.arrayBuffer()})
+  if(token!=this.token)return {}
+  if(updating&&bytes.byteLength!==a.size)throw Error('書き込み中')
+  const digest=crypto.subtle?.digest('SHA-256',bytes).then(buffer=>Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,'0')).join('')).catch(()=>null)
+  return {bytes,digest}
+ }
+ // The loader modules are fetched while the file is being read.
+ const [{bytes,digest},parse]=await Promise.all([read(),modelParser(a.ext,manager,images,lite)])
  if(token!=this.token)return
- if(updating&&bytes.byteLength!==a.size)throw Error('書き込み中')
- const digest=crypto.subtle?.digest('SHA-256',bytes).then(buffer=>Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,'0')).join('')).catch(()=>null)
- const parse=await modelParser(a.ext,manager)
- if(token!=this.token)return
- const o=await parse(bytes)
- if(token!=this.token){release(o);return}
+ const o=made=await parse(bytes)
+ if(token!=this.token){release(o,images);return}
  const group=new T.Group();group.add(o);if(a.ext=="FBX"&&a.type!="local")group.rotation.y=-Math.PI/2;group.updateMatrixWorld(true)
  let useMToon=false
  let faces=0,bones=0,textures=new Set()
@@ -420,8 +453,8 @@ class Panel{
    }else mat.side=T.DoubleSide
  }
  })
- const box=new T.Box3().setFromObject(group,true),extent=Math.max(...box.getSize(new T.Vector3()).toArray())
- if(!faces||!Number.isFinite(extent)||!extent){release(group);throw Error('empty')}
+ const box=exactBounds(group),extent=Math.max(...box.getSize(new T.Vector3()).toArray())
+ if(!faces||!Number.isFinite(extent)||!extent)throw Error('empty')
  group.scale.setScalar(2/extent);group.position.copy(box.getCenter(new T.Vector3())).multiplyScalar(-2/extent)
  // A writer can briefly leave the new file incomplete. Keep the previous
  // scene and controls intact until parsing and validation have succeeded.
@@ -436,7 +469,12 @@ class Panel{
   this.heading()
  }
  this.useMToon=useMToon;this.digest=digest;watchDigest(this,digest)
- this.root=group;this.scene.add(group);group.updateMatrixWorld(true)
+ this.root=group;this.images=images;shown=true
+ this.scene.add(group);group.updateMatrixWorld(true)
+ if(this.tag){
+  this.tag.textContent='軽量プレビュー｜'+(images.reduced?'画像 '+images.reduced+' 枚を長辺 '+PREVIEW_SIDE+' px に縮小':'縮小した画像はありません')
+  this.tag.hidden=false
+ }
  this.bones=bones
  if(bones){this.helper=new T.SkeletonHelper(group);this.helper.material.depthTest=false;this.helper.renderOrder=10;this.scene.add(this.helper)}
  const size=a.size<1048576?['KB',(a.size/1024).toFixed(1)]:['MB',(a.size/1048576).toFixed(1)]
@@ -454,6 +492,8 @@ class Panel{
   list()
  }
  }catch(e){
+  network.abort()
+  if(!shown)release(made,images)
   if(token!==this.token)return
   this.busy=false
   if(updating)throw e
@@ -507,7 +547,12 @@ const panels=[new Panel(0),new Panel(1)]
   return suite
  }
  const publicApi={version:1}
- for(const name of methods)publicApi[name]=async(...args)=>(await openSuite())[name](...args)
+ // Inspections and reports must not be made from reduced textures.
+ const liteMethods=['listModels','loadModel','listParts','getCamera','setCamera','getResults','cancel']
+ for(const name of methods)publicApi[name]=async(...args)=>{
+  if(lite&&!liteMethods.includes(name))throw Error(liteBlocked)
+  return (await openSuite())[name](...args)
+ }
  Object.defineProperty(window,'PRISMD',{value:Object.freeze(publicApi),enumerable:false})
 }
 const artButton=document.createElement('button'),restoreArt=document.createElement('button'),pinButton=document.createElement('button')
@@ -607,7 +652,7 @@ function angle(j){
 $('#angles').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>angle(i))
 $('#reset').onclick=()=>angle(0)
 $('#link').onclick=()=>{linked=!linked;$('#link').classList.toggle('on',linked);mirror(panels[active])}
-$('#spin').onclick=()=>{spin=!spin;$('#spin').classList.toggle('on',spin)}
+$('#spin').onclick=()=>{spin=!spin;spinLast=null;$('#spin').classList.toggle('on',spin);requestRender()}
 $('#swap').onclick=()=>{const [a,b]=panels.map(p=>p.a);panels[0].load(b);panels[1].load(a)}
 function layout(s){
  solo=s;panels.forEach((p,i)=>p.el.hidden=s&&i!=active)
@@ -620,6 +665,7 @@ function layout(s){
  panels[1].el.querySelector('.letter').disabled=!repairing
  mirror(panels[active])
  list()
+ requestRender()
 }
 $('#single').onclick=()=>{
  const chosen=panels[active].a||panels[0].a
@@ -783,6 +829,8 @@ async function library(auto=false){
 }
 setupReview({$,panels,title,toast,request:input=>api('review',input)})
 setupVision({panels})
+$('#reviewEditor').addEventListener('close',requestRender)
+document.addEventListener('visibilitychange',()=>spinLast=null)
 $('#save').onclick=async()=>{
  if(selectionSaving)return
  const picked=panels.map(p=>({p,a:p.a,token:p.token,digest:p.digest,ok:savable(p)}))
@@ -807,24 +855,56 @@ $('#exit').onclick=async()=>{
  const b=$('#exit')
  b.disabled=true
  try{await api('exit')}catch{b.disabled=false;return toast('終了できませんでした。このタブを閉じて PRISM-D を終了してください')}
+ spin=false
  document.body.innerHTML='<h3>PRISM-D を終了しました。タブを閉じてください。</h3>';window.close()
 }
-const startProject=setupProjects({
- $,toast,
- hasTemporaryFiles:()=>files.length||localArt.size,
- canSwitch:()=>ready&&!transferring&&!selectionSaving&&!savingAdoption
-})
-function render(){
- for(let p of panels)if(!p.el.hidden&&p.root){
- if(spin&&p.i==active&&!$('#reviewEditor').open){p.orbit.autoRotate=true;p.orbit.update();p.orbit.autoRotate=false}
- if(p.dirty&&!p.reference){
+const hasTemporaryFiles=()=>files.length||localArt.size
+const canSwitch=()=>ready&&!transferring&&!selectionSaving&&!savingAdoption
+const startProject=setupProjects({$,toast,hasTemporaryFiles,canSwitch})
+{
+ const dialog=$('#previewDialog'),busy='読み込みや保存が終わってから切り替えてください'
+ if(lite){
+  $('#quality').classList.add('lite')
+  $('#qualityState').textContent='軽量プレビュー中'
+  $('#previewToggle').textContent='通常品質に戻す'
+  $('#previewTitle').textContent='通常品質に戻しますか？'
+  $('#previewText').textContent='元の解像度のテクスチャで読み込み直します。CV・検証・採用・比較の保存も使えるようになります。'
+  $('#previewConfirm').textContent='通常品質で開く'
+  for(const id of ['visionOpen','inspectionOpen','save']){$('#'+id).disabled=true;$('#'+id).title=liteBlocked}
+ }
+ $('#previewToggle').onclick=()=>{
+  if(!canSwitch())return toast(busy)
+  $('#previewTemporary').hidden=!hasTemporaryFiles()
+  dialog.showModal()
+ }
+ $('#previewCancel').onclick=()=>dialog.close()
+ $('#previewConfirm').onclick=()=>{
+  if(canSwitch())return switchQuality()
+  dialog.close()
+  toast(busy)
+ }
+}
+// Turns by elapsed time, so the speed does not depend on the refresh rate.
+// Long stalls are not caught up.
+function turn(p,now){
+ if(now<spinDue-1)return
+ const step=spinLast===null?0:Math.min(now-spinLast,SPIN_MAX_STEP)
+ spinLast=now
+ spinDue=Math.max(spinDue+SPIN_INTERVAL,now)
+ p.orbit.autoRotate=true;p.orbit.update(step/1000);p.orbit.autoRotate=false
+}
+function render(now){
+ frame=0
+ const p=panels[active],turning=spin&&p.root&&!p.el.hidden&&!$('#reviewEditor').open
+ if(turning)turn(p,now)
+ else spinLast=null
+ for(const p of panels)if(p.dirty&&!p.el.hidden&&p.root&&!p.reference){
   if(p.toonRig.visible)p.toonRig.quaternion.copy(p.cam.quaternion)
   p.r.render(p.scene,p.cam);p.dirty=false
  }
- }
- requestAnimationFrame(render)
+ if(turning)requestRender()
 }
-icons();pick(0);render()
+icons();pick(0);requestRender()
 async function start(){
  if(!await startProject())return
  if(!host){
