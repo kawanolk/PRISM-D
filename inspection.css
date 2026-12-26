@@ -593,6 +593,10 @@
   background: var(--panel);
 }
 
+#inspection .ins-frame > header > h4 {
+  margin-right: auto;
+}
+
 #inspection .ins-frame > header {
   display: flex;
   flex-wrap: wrap;

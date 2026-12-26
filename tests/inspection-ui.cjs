@@ -488,6 +488,422 @@ async function testCompare() {
   await page.setViewportSize(WIDE);
 }
 
+const PANEL_TIMEOUT = 25_000;
+const PICK_SIZE = 512;
+
+const detailPanel = () => page.locator('#inspection-detail');
+const detailRef = name => detailPanel().locator(`[data-r="${name}"]`);
+const extraModal = text => page.locator('dialog[open]').filter({hasText: text}).last();
+const labelled = (root, text, tag) => root.locator('label').filter({hasText: text}).locator(tag).first();
+
+async function waitUntil(check, message) {
+  const limit = Date.now() + PANEL_TIMEOUT;
+  while (!await check()) {
+    if (Date.now() > limit) throw new Error(message);
+    await sleep(100);
+  }
+}
+
+async function closeModal(modal) {
+  if (!await modal.isVisible()) return;
+  const close = modal.getByRole('button', {name: '閉じる'}).first();
+  if (await close.count()) await close.click({timeout: PANEL_TIMEOUT});
+  else await page.keyboard.press('Escape');
+  await modal.waitFor({state: 'hidden', timeout: PANEL_TIMEOUT});
+}
+
+async function openDetail() {
+  await dialog().locator('.ins-frame').first()
+    .getByRole('button', {name: '部位拡大・輪郭解析'})
+    .click({timeout: PANEL_TIMEOUT});
+  await detailPanel().waitFor({state: 'visible', timeout: PANEL_TIMEOUT});
+  await waitUntil(() => detailRef('run').isEnabled(), '部位拡大の画像が読み込まれません。');
+}
+
+async function pickPoint(name, x, y) {
+  const canvas = detailRef(name);
+  const box = await canvas.boundingBox();
+  assert.ok(box, `${name}が表示されていません。`);
+  await canvas.click({
+    position: {x: x / PICK_SIZE * box.width, y: y / PICK_SIZE * box.height},
+    timeout: PANEL_TIMEOUT
+  });
+}
+
+async function dragRegion(from, to) {
+  const canvas = detailRef('pickA');
+  await canvas.evaluate(node => node.scrollIntoView({block: 'center'}));
+  const box = await canvas.boundingBox();
+  const place = value => [
+    box.x + value / PICK_SIZE * box.width,
+    box.y + value / PICK_SIZE * box.height
+  ];
+  await page.mouse.move(...place(from));
+  await page.mouse.down();
+  await page.mouse.move(...place(to), {steps: 8});
+  await page.mouse.up();
+}
+
+async function runDetail() {
+  await detailRef('run').click({timeout: PANEL_TIMEOUT});
+  await waitUntil(async () => !await detailRef('cancel').isVisible(), '部位の解析が時間内に終わりません。');
+  const text = (await detailRef('status').textContent()).trim();
+  assert.ok(text.includes('解析が終わりました'), `部位の解析の状態: ${text}`);
+}
+
+async function saveDetail(name) {
+  const file = await saveDownload(() => detailRef('saveJson').click(), name);
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(record.kind, 'detail');
+  assert.equal(record.version, 1);
+  assert.ok(record.models, '解析記録にモデル情報がありません。');
+  for (const key of ['gaps', 'doubles', 'turns']) {
+    assert.ok(Number.isFinite(record.metrics[key]), `線の測定値 ${key} が数値ではありません。`);
+  }
+  assert.ok(Object.keys(sumNumbers(record.cvMetrics, /./)).length, 'A・Bの比較値がありません。');
+  assert.ok(Array.isArray(record.hits), '候補の一覧がありません。');
+  return record;
+}
+
+const detailHistoryCount = () => detailRef('history').locator('option').count();
+
+async function restoreDetailRegion(width) {
+  const disabled = await detailRef('history').locator('option')
+    .evaluateAll(nodes => nodes.map(node => node.disabled));
+  for (let index = 0; index < disabled.length; index += 1) {
+    if (disabled[index]) continue;
+    await detailRef('history').selectOption({index});
+    await detailRef('restore').click();
+    if (Number(await detailRef('roiW').inputValue()) === width) return true;
+  }
+  return false;
+}
+
+async function testDetail() {
+  await openInspection();
+  try {
+    await openDetail();
+    for (const name of ['nameA', 'nameB']) {
+      assert.ok((await detailRef(name).textContent()).trim(), `部位拡大の${name}が空です。`);
+    }
+    assert.ok(await detailRef('figureB').isVisible(), '部位拡大にBの画像がありません。');
+
+    await detailRef('alignment').selectOption('points');
+    for (const value of [160, 340]) {
+      await pickPoint('pickA', value, value);
+      await pickPoint('pickB', value, value);
+    }
+    await dragRegion(110, 400);
+    await runDetail();
+    assert.ok(/[0-9]/.test(await detailRef('lineMetrics').textContent()), '線の測定値が表示されません。');
+    assert.ok(/[0-9]/.test(await detailRef('cvMetrics').textContent()), 'A・Bの比較値が表示されません。');
+
+    const record = await saveDetail('detail_points.json');
+    assert.equal(record.settings.alignment, 'points');
+    assert.equal(record.settings.pointsA.length, 2, 'Aの対応点が2個ではありません。');
+    assert.equal(record.settings.pointsB.length, 2, 'Bの対応点が2個ではありません。');
+    const roi = record.settings.roi;
+    assert.ok(Array.isArray(roi) && roi.length === 4, '検査範囲が保存されていません。');
+    [110, 110, 291, 291].forEach((value, index) => {
+      assert.ok(Math.abs(roi[index] - value) <= 4, `検査範囲がドラッグと違います: ${roi.join(', ')}`);
+    });
+
+    const sheet = await saveDownload(() => detailRef('savePng').click(), 'detail_points.png');
+    const {width, height} = pngSize(fs.readFileSync(sheet));
+    assert.ok(width > 0 && height > 0, '注釈付きPNGの寸法が不正です。');
+    await detailRef('zoomA').evaluate(node => node.scrollIntoView({block: 'center'}));
+    await shot('detail');
+
+    const assertFooterButtons = async label => {
+      for (const name of ['savePng', 'saveJson', 'run']) {
+        const state = await detailRef(name).evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          const contains = outer => (
+            rect.left >= outer.left - 1 && rect.top >= outer.top - 1 &&
+            rect.right <= outer.right + 1 && rect.bottom <= outer.bottom + 1
+          );
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return {
+            visible: rect.width > 0 && rect.height > 0,
+            inDialog: contains(node.closest('#inspection-detail').getBoundingClientRect()),
+            inFooter: contains(node.closest('footer').getBoundingClientRect()),
+            inViewport: contains({left: 0, top: 0, right: innerWidth, bottom: innerHeight}),
+            exposed: hit === node || node.contains(hit)
+          };
+        });
+        assert.deepEqual(
+          state,
+          {visible: true, inDialog: true, inFooter: true, inViewport: true, exposed: true},
+          `${label}で部位拡大の操作ボタン ${name} が隠れています。`
+        );
+      }
+    };
+    await assertFooterButtons('広い画面');
+    await page.setViewportSize({width: 1440, height: 700});
+    await assertFooterButtons('高さ700pxの画面');
+    await page.setViewportSize({width: 360, height: 640});
+    await assertFooterButtons('幅360pxの画面');
+    await page.setViewportSize(NARROW);
+    await assertFooterButtons('狭い画面');
+    await shot('detail_narrow');
+    const overflow = await detailPanel().evaluate(node => node.scrollWidth - node.clientWidth);
+    assert.ok(overflow <= 1, `狭い画面で部位拡大が横に${overflow}pxはみ出します。`);
+    await page.setViewportSize(WIDE);
+
+    const firstCount = await detailHistoryCount();
+    await detailRef('clearRoi').click();
+    await runDetail();
+    const whole = (await saveDetail('detail_whole.json')).settings.roi;
+    assert.ok(
+      whole == null || whole.join() === [0, 0, PICK_SIZE, PICK_SIZE].join(),
+      '検査範囲を解除しても全体に戻りません。'
+    );
+    await waitUntil(
+      async () => await detailHistoryCount() > firstCount,
+      '再解析が過去の解析に追加されません。'
+    );
+    assert.ok(await detailRef('historyRow').isVisible(), '過去の解析が表示されません。');
+    assert.ok(await restoreDetailRegion(roi[2]), '過去の解析から検査範囲を復元できません。');
+
+    await createTestArt();
+    await detailRef('clearRoi').click();
+    await detailRef('file').setInputFiles(path.join(outDir, 'test-art.png'));
+    await waitUntil(
+      async () => (await detailRef('status').textContent()).includes('差し替えました'),
+      '設定画に差し替わりません。'
+    );
+    await waitUntil(() => detailRef('run').isEnabled(), '差し替え後に解析できません。');
+    await detailRef('alignment').selectOption('none');
+    const overlay = await detailRef('mode').locator('option').evaluateAll(nodes => (
+      nodes.find(node => /overlay/i.test(node.value) || node.textContent.includes('重ね'))?.value ?? null
+    ));
+    if (overlay !== null) await detailRef('mode').selectOption(overlay);
+    await runDetail();
+    const art = await saveDetail('detail_art.json');
+    assert.equal(art.settings.alignment, 'none');
+    if (overlay !== null) assert.equal(art.settings.mode, overlay);
+    await detailRef('resetB').click();
+    await waitUntil(async () => !await detailRef('resetB').isVisible(), '元のBに戻りません。');
+
+    const savedCount = await detailHistoryCount();
+    await closeModal(detailPanel());
+    await openDetail();
+    await waitUntil(
+      async () => await detailHistoryCount() >= savedCount,
+      '再表示後に過去の解析が残っていません。'
+    );
+  } finally {
+    await page.setViewportSize(WIDE);
+    await closeModal(detailPanel());
+  }
+}
+
+async function openExtra(selector, text) {
+  await openInspection();
+  if (!await dialog().locator(selector).count()) await closeInspection();
+  await page.locator(selector).click({timeout: PANEL_TIMEOUT});
+  const modal = extraModal(text);
+  await modal.waitFor({state: 'visible', timeout: PANEL_TIMEOUT});
+  return modal;
+}
+
+async function runVertices(modal) {
+  await modal.getByRole('button', {name: '検査する', exact: true}).click({timeout: PANEL_TIMEOUT});
+  const cancel = modal.getByRole('button', {name: '中止', exact: true});
+  await waitUntil(() => cancel.isDisabled(), '頂点比較が時間内に終わりません。');
+  const text = (await modal.locator('[role="status"]').first().textContent()).trim();
+  assert.ok(text.includes('検査が完了'), `頂点比較の状態: ${text}`);
+}
+
+function checkVertexStats(stats, label) {
+  assert.ok(stats.count > 0, `${label}: 頂点数がありません。`);
+  for (const key of ['mean', 'rms', 'max', 'over']) {
+    assert.ok(Number.isFinite(stats[key]) && stats[key] >= 0, `${label}: ${key} が不正です。`);
+  }
+}
+
+async function testVertices() {
+  try {
+    const modal = await openExtra('#insVertices', '対称面のX座標');
+    await labelled(modal, '対象メッシュ（A）', 'input').fill('');
+    const compareB = labelled(modal, 'Bとも比較する', 'input');
+    assert.ok(await compareB.isEnabled(), '頂点比較でBを選べません。');
+    await compareB.setChecked(true);
+    // 同じ条件で2回実行し、履歴の基準が自動で選ばれる状態にする。
+    await runVertices(modal);
+    await runVertices(modal);
+
+    const file = await saveDownload(
+      () => modal.getByRole('button', {name: '結果をJSONで保存'}).click(),
+      'vertices.json'
+    );
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(record.settings.compareB, true);
+    assert.ok(record.symmetry, '左右対称の結果がありません。');
+    checkVertexStats(record.symmetry, '左右対称');
+    assert.ok(Array.isArray(record.rows) && record.rows.length > 0, 'A・Bの頂点比較の行がありません。');
+    for (const row of record.rows) {
+      // 頂点の構成が異なるモデルでは、比較できない理由があればよい。
+      if (row.delta) checkVertexStats(row.delta, row.name || '名称なし');
+      else assert.ok(row.reason, `${row.name || '名称なし'}: 比較できない理由がありません。`);
+    }
+    assert.ok(await modal.locator('table').count() >= 2, '頂点比較の表が表示されません。');
+    await shot('vertices');
+  } finally {
+    await closeModal(extraModal('対称面のX座標'));
+    await openInspection();
+  }
+}
+
+async function readHistory(modal, name) {
+  const file = await saveDownload(
+    () => modal.getByRole('button', {name: '履歴をJSONで保存'}).click(),
+    name
+  );
+  const content = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(content.type, 'inspection-history');
+  assert.equal(content.version, 1);
+  return {
+    entries: content.entries,
+    currentId: await labelled(modal, '今回の記録', 'select').inputValue(),
+    baselineId: await labelled(modal, '基準にする記録', 'select').inputValue()
+  };
+}
+
+async function testHistoryImport(modal, saved) {
+  const {dirname, join} = require('node:path');
+  const currentSelect = labelled(modal, '今回の記録', 'select');
+  const baselineSelect = labelled(modal, '基準にする記録', 'select');
+  const fileInput = modal.locator('input[type="file"]');
+  const external = modal.locator('optgroup[label="読み込んだファイル（一時的）"] option');
+  const compareButton = modal.getByRole('button', {name: '差分をJSONで保存', exact: true});
+  const jsonFile = (name, text) => ({name, mimeType: 'application/json', buffer: Buffer.from(text)});
+
+  const exportComparison = async name => {
+    const file = await saveDownload(() => compareButton.click(), name);
+    const comparison = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(comparison.type, 'inspection-comparison');
+    assert.equal(comparison.deltaDirection, '今回 − 基準');
+    let changed = 0;
+    for (const metric of comparison.metrics) {
+      if (metric.delta === null) continue;
+      const expected = metric.current - metric.baseline;
+      if (Math.abs(expected) < 1e-3) continue;
+      assert.equal(Math.sign(metric.delta), Math.sign(expected), `「${metric.name}」の差の向きが逆です。`);
+      assert.equal(metric.signedDelta.startsWith('+'), expected > 0, `「${metric.name}」の符号が違います。`);
+      changed += 1;
+    }
+    return {file, comparison, changed};
+  };
+
+  const initial = await exportComparison('history_comparison.json');
+  assert.equal(initial.comparison.sameConditions, true, '同じ条件の記録が異なる条件と判定されました。');
+
+  const detailFile = join(dirname(initial.file), 'detail_points.json');
+  const detail = JSON.parse(fs.readFileSync(detailFile, 'utf8'));
+  assert.equal(detail.type, 'inspection-detail');
+  const current = saved.entries.find(entry => (
+    entry.kind === 'detail' && Date.parse(entry.createdAt) !== Date.parse(detail.createdAt)
+  ));
+  assert.ok(current, '読み込んだ記録と比べる別の詳細解析が履歴にありません。');
+  await currentSelect.selectOption(current.id);
+
+  await fileInput.setInputFiles(detailFile);
+  await external.first().waitFor({state: 'attached'});
+  assert.equal(await external.count(), 1);
+  const importedId = await external.first().getAttribute('value');
+  assert.ok(!saved.entries.some(entry => entry.id === importedId), '読み込んだ記録のIDが履歴と重複しています。');
+  await baselineSelect.selectOption(importedId);
+  await exportComparison('history_import_comparison.json');
+
+  // 壊れたJSONを読み込んでも、履歴と読み込み済みの基準は変わらない。
+  await fileInput.setInputFiles(jsonFile('broken.json', '{"type":'));
+  await modal.page().waitForTimeout(300);
+  assert.equal(await external.count(), 1, '壊れたJSONが基準に追加されました。');
+  assert.equal(await external.first().getAttribute('value'), importedId);
+
+  // 検査範囲と数値だけを変えた記録は、同じ条件として扱わない。
+  const shifted = {
+    ...detail,
+    createdAt: new Date(Date.parse(detail.createdAt) - 60000).toISOString(),
+    settings: {...detail.settings, roi: [3, 5, 41, 43]},
+    metrics: Object.fromEntries(Object.entries(detail.metrics)
+      .map(([key, value]) => [key, Number.isFinite(value) ? value + 1000 : value]))
+  };
+  await fileInput.setInputFiles(jsonFile('detail_other_roi.json', JSON.stringify(shifted)));
+  await external.nth(1).waitFor({state: 'attached'});
+  const options = await external.evaluateAll(nodes => nodes.map(node => ({
+    id: node.value, text: node.textContent
+  })));
+  const other = options.find(option => option.id !== importedId);
+  assert.ok(other?.text.startsWith('条件が異なる'), `検査範囲の違いが判定されません: ${other?.text}`);
+  await baselineSelect.selectOption(other.id);
+  const different = await exportComparison('history_roi_comparison.json');
+  assert.equal(different.comparison.sameConditions, false);
+  assert.ok(
+    different.comparison.conditionDifferences.some(item => item.name.includes('検査範囲')),
+    '条件の違いに検査範囲がありません。'
+  );
+  assert.ok(different.changed > 0, '差の向きを確認できる数値がありません。');
+
+  const after = await readHistory(modal, 'history_after_import.json');
+  assert.deepEqual(after.entries, saved.entries, 'JSONの読み込みで保存済みの履歴が変わりました。');
+  await currentSelect.selectOption(saved.currentId);
+  await baselineSelect.selectOption(saved.baselineId);
+}
+
+async function testHistory() {
+  try {
+    let modal = await openExtra('#insHistory', '基準にする記録');
+    const saved = await readHistory(modal, 'history.json');
+    assert.ok(saved.baselineId, '同じ条件の基準が自動で選ばれません。');
+    const selected = await labelled(modal, '基準にする記録', 'select')
+      .evaluate(node => node.selectedOptions[0].textContent);
+    assert.ok(selected.startsWith('同じ条件'), `基準の条件が異なります: ${selected}`);
+
+    const current = saved.entries.find(entry => entry.id === saved.currentId);
+    const baseline = saved.entries.find(entry => entry.id === saved.baselineId);
+    assert.ok(current && baseline, '選択中の記録がJSONにありません。');
+    assert.notEqual(current.id, baseline.id);
+    assert.equal(current.kind, baseline.kind);
+    assert.deepEqual(current.conditions, baseline.conditions, '検査条件が一致しません。');
+
+    const rows = await modal.evaluate(root => {
+      const table = [...root.querySelectorAll('table')].find(node => {
+        const headers = [...node.rows[0].cells].map(cell => cell.textContent.trim());
+        return headers[0] === '項目' && headers.at(-1) === '差';
+      });
+      return table
+        ? [...table.rows].slice(1).map(row => [...row.cells].map(cell => cell.textContent.trim()))
+        : [];
+    });
+    const shown = new Map(rows.map(cells => [cells[0], cells.at(-1)]));
+    const before = new Map(baseline.metrics);
+    let compared = 0;
+    for (const [key, value] of current.metrics) {
+      assert.ok(shown.has(key), `履歴の表に「${key}」がありません。`);
+      if (!Number.isFinite(value) || !Number.isFinite(before.get(key))) continue;
+      const delta = value - before.get(key);
+      const text = shown.get(key);
+      if (delta > 0) assert.match(text, /[+＋]/, `「${key}」の増加の符号がありません。`);
+      else if (delta < 0) assert.match(text, /[-−]/, `「${key}」の減少の符号がありません。`);
+      else assert.match(text, /^[^1-9]*0[^1-9]*$/, `「${key}」の差が0ではありません: ${text}`);
+      compared += 1;
+    }
+    assert.ok(compared > 0, '差を確認できる数値がありません。');
+    await shot('history');
+    await testHistoryImport(modal, saved);
+
+    await closeModal(modal);
+    modal = await openExtra('#insHistory', '基準にする記録');
+    const reopened = await readHistory(modal, 'history_reopened.json');
+    assert.deepEqual(reopened, saved, '再表示後の履歴が一致しません。');
+  } finally {
+    await closeModal(extraModal('基準にする記録'));
+    await openInspection();
+  }
+}
+
 async function testDirections() {
   await setCompare({layout: 'a', preset: 'six', framing: 'whole'});
   await run();
@@ -751,6 +1167,9 @@ async function testAll(origin) {
     camera = await readCamera('camera_before.json');
   }, true);
   await step('A・Bと差分の比較、拡大、メモ、保存', testCompare);
+  await step('部位拡大と輪郭解析、対応点、設定画、再解析', testDetail);
+  await step('左右対称とA・Bの頂点比較', testVertices);
+  await step('検査履歴の自動基準、差、再表示', testHistory);
   await step('A全体の6方向', testDirections);
   await step('Aの5照明', testLights);
   await step('検査の中止', testCancel);
