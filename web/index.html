@@ -36,7 +36,15 @@
 </nav>
 <div id="organize"><select id="group" aria-label="分類で絞り込み"></select><button id="editGroups" title="複数選んで、非表示や分類を変更">複数選択</button></div>
 <div id="bulk" hidden><button id="selectRows">全選択</button><button id="hideRows" disabled>非表示にする</button><button id="assign" disabled>分類する</button></div>
+<div id="quality"><span id="qualityState">表示：通常品質</span><button id="previewToggle" aria-haspopup="dialog" title="GLB の大きなテクスチャを縮小して表示する一時的なモードに切り替えます">軽量プレビュー</button></div>
 <div id="list"></div></aside>
+<dialog class="workDialog" id="previewDialog" aria-labelledby="previewTitle">
+ <h3 id="previewTitle">軽量プレビューで開きますか？</h3>
+ <p id="previewText">GLB に埋め込まれた PNG・JPEG を長辺 1536 px 以内に縮小して表示します。細部の質感は通常品質と異なります。形状とファイルは変わりません。CV・検証・採用・比較の保存は使えません。</p>
+ <p>画面を読み込み直します。視点、修正の B の表示、保存していない CV・検証の結果は消えます。必要な結果は先に保存してください。</p>
+ <p id="previewTemporary" hidden>一時表示中のモデルと設定画は閉じます。元ファイルは変更しません。</p>
+ <div class="workActions"><button type="button" id="previewCancel">キャンセル</button><button type="button" id="previewConfirm" class="workPrimary">軽量で開く</button></div>
+</dialog>
 <dialog id="groupDialog">
 <form id="groupForm">
 <h3 id="groupTitle"></h3>

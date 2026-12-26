@@ -1,5 +1,6 @@
 import {Raycaster,Vector2} from 'three'
-import {rust,basePath,localPath} from './project.js'
+import {rust,basePath,localPath,lite} from './project.js'
+const LITE='【軽量プレビュー】'
 
 // The drawing and its panel rectangles use pixels of the saved image. CSS
 // size and monitor DPI may change independently while the dialog is open.
@@ -25,7 +26,8 @@ function paintStage(ctx,p,w,h){
  bg.addColorStop(.85,'#e4e7f0')
  ctx.fillStyle=bg;ctx.fillRect(0,0,1,1);ctx.restore()
  ctx.drawImage(p.r.domElement,0,0,w,h)
- return {type:'model',mode:p.buttons[p.current]?.textContent}
+ const mode=p.buttons[p.current]?.textContent
+ return {type:'model',mode:lite?LITE+mode:mode}
 }
 
 function snapshot(visible,title){
@@ -55,8 +57,10 @@ function snapshot(visible,title){
   ctx.fillText(p.letter,12,22)
   ctx.fillStyle='#f0f3fc'
   ctx.font='13px "Yu Gothic UI", sans-serif'
-  const label=p.stage.querySelector('img')?.alt||p.el.querySelector('.heading b').textContent
-  ctx.fillText(label,34,22);ctx.restore()
+  const img=p.stage.querySelector('img')
+  const label=img?.alt||p.el.querySelector('.heading b').textContent
+  // The saved image itself says that its textures were reduced.
+  ctx.fillText(lite&&!img?LITE+label:label,34,22);ctx.restore()
   ctx.save()
   ctx.translate(x,y+header);ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip()
   const view=paintStage(ctx,p,w,h)

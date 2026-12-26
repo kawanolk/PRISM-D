@@ -139,6 +139,11 @@ dialog select,dialog input{display:block;width:100%;margin:8px 0}
 aside nav{padding-inline:9px;gap:1px}
 aside nav button{padding:7px 4px;flex:1 0 auto}
 
+/* ---------- Lightweight preview ---------- */
+#quality{display:flex;align-items:center;justify-content:space-between;gap:7px;margin:6px 12px 0;font-size:12px}
+#quality button{font-size:12px;padding:5px 9px}
+.previewTag{position:absolute;z-index:1;top:4px;left:50%;transform:translateX(-50%);width:max-content;max-width:94%;padding:2px 12px;border-radius:var(--ui-radius-s);font-size:12px;font-weight:600;text-align:center;pointer-events:none}
+
 /* ---------- Adoption ---------- */
 nav button[data-filter=adopted]{color:var(--ui-mint);gap:5px}
 #adoptCount{font-variant-numeric:tabular-nums}

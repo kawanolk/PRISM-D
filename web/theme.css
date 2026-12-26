@@ -261,6 +261,35 @@ aside nav button[data-filter="fav"].on {
   background: #443b70;
 }
 
+#quality {
+  color: var(--ui-muted);
+}
+
+#quality button {
+  background: var(--ui-raised);
+  color: var(--ui-text);
+}
+
+#quality button:hover {
+  background: var(--ui-hover);
+}
+
+#quality.lite,
+#quality.lite button {
+  color: var(--ui-gold);
+}
+
+#quality.lite button {
+  background: var(--ui-gold-fill);
+  box-shadow: inset 0 0 0 1px var(--ui-gold-ring);
+}
+
+.previewTag {
+  background: var(--ui-gold-fill);
+  color: var(--ui-gold);
+  box-shadow: inset 0 0 0 1px var(--ui-gold-ring), var(--ui-shadow-s);
+}
+
 #list .item:hover {
   background: var(--ui-raised);
 }

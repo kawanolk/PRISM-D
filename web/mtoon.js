@@ -3,9 +3,9 @@
 import * as T from 'three'
 
 // The library is only needed once a GLB or VRM is opened.
-export async function withMToon(loader){
+export async function mtoonPlugin(){
  const {MToonMaterialLoaderPlugin}=await import('./vendor/three-vrm/three-vrm.module.js')
- return loader.register(parser=>new MToonMaterialLoaderPlugin(parser))
+ return parser=>new MToonMaterialLoaderPlugin(parser)
 }
 
 // A single key and a small, neutral fill keep the painted folds legible.

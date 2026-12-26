@@ -51,6 +51,10 @@ function box(width,height=.25,depth=.1){
   accessors:[{bufferView:0,componentType:5126,count:8,type:'VEC3',min:[-x,-y,-z],max:[x,y,z]},
              {bufferView:1,componentType:5123,count:idx.length,type:'SCALAR'}]
  }
+ return glb(gltf,bytes)
+}
+
+function glb(gltf,bytes){
  const src=JSON.stringify(gltf)
  const json=Buffer.from(src.padEnd(Math.ceil(src.length/4)*4))
  const chunk=(...values)=>{const b=Buffer.alloc(4*values.length);values.forEach((v,i)=>b.writeUInt32LE(v,4*i));return b}
@@ -61,7 +65,7 @@ const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1
 const crc=b=>{let c=0xffffffff;for(const v of b)c=crcTable[(c^v)&255]^(c>>>8);return (c^0xffffffff)>>>0}
 function png(w,h,rgb){
  const raw=Buffer.alloc((w*4+1)*h)
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){const o=y*(w*4+1)+1+x*4;raw[o]=rgb[0];raw[o+1]=rgb[1];raw[o+2]=rgb[2];raw[o+3]=255}
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const o=y*(w*4+1)+1+x*4,c=typeof rgb==='function'?rgb(x,y):rgb;raw[o]=c[0];raw[o+1]=c[1];raw[o+2]=c[2];raw[o+3]=c[3]??255}
  const chunk=(type,data)=>{
   const len=Buffer.alloc(4),sum=Buffer.alloc(4),body=Buffer.concat([Buffer.from(type,'ascii'),data])
   len.writeUInt32BE(data.length);sum.writeUInt32BE(crc(body))
@@ -69,6 +73,32 @@ function png(w,h,rgb){
  }
  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w,0);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=6
  return Buffer.concat([PNG_SIG,chunk('IHDR',ihdr),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))])
+}
+
+// A quad with a large base color (four distinct corners, one translucent), a
+// large normal map and a small emissive map.
+function textured(){
+ const corner=(x,y)=>y<512?(x<1024?[255,0,0]:[0,255,0]):(x<1024?[0,0,255]:[200,120,40,128])
+ const images=[png(2048,1024,corner),png(1024,2048,[128,128,255]),png(64,32,[9,9,9])]
+ const floats=values=>Buffer.from(new Float32Array(values).buffer)
+ const parts=[floats([-1,-.5,0,1,-.5,0,1,.5,0,-1,.5,0]),floats([0,1,1,1,1,0,0,0]),Buffer.from(new Uint16Array([0,1,2,0,2,3]).buffer),...images]
+ const bufferViews=[],chunks=[]
+ let byteOffset=0
+ for(const part of parts){
+  const padded=Buffer.concat([part,Buffer.alloc(-part.length&3)])
+  bufferViews.push({buffer:0,byteOffset,byteLength:part.length})
+  chunks.push(padded);byteOffset+=padded.length
+ }
+ return glb({
+  asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{name:'Quad',mesh:0}],
+  meshes:[{primitives:[{attributes:{POSITION:0,TEXCOORD_0:1},indices:2,material:0}]}],
+  materials:[{alphaMode:'BLEND',pbrMetallicRoughness:{baseColorTexture:{index:0}},normalTexture:{index:1},emissiveTexture:{index:2},emissiveFactor:[1,1,1]}],
+  textures:[0,1,2].map(source=>({source,sampler:0})),samplers:[{wrapS:33071,wrapT:33648}],
+  images:images.map((_,i)=>({bufferView:3+i,mimeType:'image/png'})),
+  buffers:[{byteLength:byteOffset}],bufferViews,
+  accessors:[{bufferView:0,componentType:5126,count:4,type:'VEC3',min:[-1,-.5,0],max:[1,.5,0]},
+             {bufferView:1,componentType:5126,count:4,type:'VEC2'},{bufferView:2,componentType:5123,count:6,type:'SCALAR'}]
+ },Buffer.concat(chunks))
 }
 
 function findByHash(dir,hash){
@@ -529,6 +559,126 @@ async function checkReopen(dataDir,state,servers){
  await shutdown(server)
 }
 
+// The fast bounds must equal three's own result, also with active morphs.
+async function checkBounds(p){
+ const results=await p.evaluate(async()=>{
+  const T=await import('three'),{exactBounds}=await import('/bounds.js')
+  const geometry=new T.BoxGeometry(1,2,3,3,3,3),{position}=geometry.attributes,n=position.count
+  const index=new Uint16Array(n*4),weight=new Float32Array(n*4)
+  for(let i=0;i<n;i++){index.set([i%2,1,0,0],i*4);weight.set([.3+i%3*.2,.7-i%3*.2,0,0],i*4)}
+  geometry.setAttribute('skinIndex',new T.BufferAttribute(index,4))
+  geometry.setAttribute('skinWeight',new T.BufferAttribute(weight,4))
+  const target=position.clone()
+  for(let i=0;i<n;i++)target.setY(i,target.getY(i)*3)
+  geometry.morphAttributes.position=[target]
+  const root=new T.Group(),bones=[new T.Bone(),new T.Bone()],material=new T.MeshBasicMaterial()
+  const mesh=new T.SkinnedMesh(geometry,material)
+  bones[0].add(bones[1]);root.add(bones[0],mesh)
+  root.updateMatrixWorld(true);mesh.bind(new T.Skeleton(bones))
+  bones[1].position.set(.3,1,-.2);bones[1].rotation.z=.7;mesh.position.x=.4
+  root.rotation.y=-1;root.scale.setScalar(1.7)
+  const compare=()=>{
+   root.updateMatrixWorld(true)
+   return [exactBounds(root),new T.Box3().setFromObject(root,true)].map(b=>[...b.min.toArray(),...b.max.toArray()])
+  }
+  const still=compare(),clean=mesh.boundingBox===null&&mesh.boundingSphere===null
+  mesh.morphTargetInfluences[0]=.5
+  const morphed=compare()
+  root.add(new T.Mesh(new T.SphereGeometry(4),material),new T.InstancedMesh(new T.BoxGeometry(9,1,1),material,1))
+  return {still,morphed,mixed:compare(),clean}
+ })
+ for(const key of ['still','morphed','mixed'])assert.deepEqual(...results[key],'bounds: '+key)
+ assert.notDeepEqual(results.still[0],results.morphed[0],'morph changes the bounds')
+ assert(results.clean,'bounds leave the mesh unchanged')
+}
+
+// Decodes the same file at both qualities and compares everything but size.
+async function checkTextures(p,bytes){
+ const [full,small]=await p.evaluate(async base64=>{
+  const T=await import('three'),{modelParser}=await import('/loaders.js'),{ownedImages}=await import('/textures.js')
+  const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0)).buffer,out=[]
+  for(const lite of [false,true]){
+   const images=ownedImages(),scene=await (await modelParser('GLB',new T.LoadingManager(),images,lite))(bytes)
+   let mesh
+   scene.traverse(o=>{if(o.isMesh)mesh=o})
+   const maps=['map','normalMap','emissiveMap'].map(k=>mesh.material[k])
+   const {image}=maps[0],context=new OffscreenCanvas(image.width,image.height).getContext('2d')
+   context.drawImage(image,0,0)
+   const at=(u,v)=>[...context.getImageData(image.width*u,image.height*v,1,1).data]
+   out.push({
+    sizes:maps.map(t=>[t.image.width,t.image.height]),reduced:images.reduced,
+    corners:[at(.25,.25),at(.75,.25),at(.25,.75),at(.75,.75)],
+    same:{vertices:mesh.geometry.attributes.position.count,transparent:mesh.material.transparent,maps:maps.map(t=>[t.colorSpace,t.wrapS,t.wrapT,t.flipY,t.channel])}
+   })
+   images.dispose()
+   out.at(-1).closed=maps.every(t=>t.image.width===0)
+  }
+  return out
+ },bytes.toString('base64'))
+ assert.deepEqual(full.sizes,[[2048,1024],[1024,2048],[64,32]],'full quality keeps every pixel')
+ assert.deepEqual(small.sizes,[[1536,768],[768,1536],[64,32]],'preview size')
+ assert.deepEqual([full.reduced,small.reduced],[0,2],'reduced images')
+ assert.deepEqual(small.same,full.same,'material mapping')
+ small.corners.forEach((c,i)=>c.forEach((v,k)=>assert(Math.abs(v-full.corners[i][k])<=3,`preview pixel ${i}: ${c} / ${full.corners[i]}`)))
+ assert(full.closed&&small.closed,'decoded images are closed on release')
+}
+
+async function checkRendering(p){
+ const frames=ms=>p.evaluate(async ms=>{
+  const original=window.requestAnimationFrame
+  let count=0
+  window.requestAnimationFrame=f=>{count++;return original.call(window,f)}
+  try{await new Promise(r=>setTimeout(r,ms))}finally{window.requestAnimationFrame=original}
+  return count
+ },ms)
+ await p.waitForTimeout(500)
+ assert.equal(await frames(500),0,'no frames are requested while idle')
+ const sample=()=>p.evaluate(async()=>{const {yaw}=await window.PRISMD.getCamera();return [yaw,performance.now()]})
+ await sample()
+ await p.click('#spin')
+ await p.waitForTimeout(300)
+ const [yaw0,t0]=await sample()
+ await p.waitForTimeout(1500)
+ const [yaw1,t1]=await sample()
+ assert(await frames(300)>0,'rotation requests frames')
+ await p.click('#spin')
+ const speed=Math.abs(((yaw1-yaw0+540)%360)-180)/((t1-t0)/1000)
+ assert(speed>8&&speed<16,'auto rotation should turn 12 degrees per second, got '+speed)
+ await p.click('#reset')
+ await p.waitForTimeout(300)
+ assert.equal(await frames(300),0,'frames stop with the rotation')
+}
+
+async function checkPreview(p,folder,upload){
+ const bytes=textured(),models=path.join(folder,'Models')
+ await checkTextures(p,bytes)
+ await upload('質感 確認.glb',bytes)
+ const shown=()=>p.waitForFunction(()=>document.querySelector('.A .heading b')?.title.includes('質感')&&document.querySelector('.A canvas')?.hidden===false&&document.querySelector('.A .stats b'))
+ await shown()
+ assert.equal(await p.locator('.previewTag').count(),0,'full quality by default')
+ const stats=await p.textContent('.A .stats'),before=fs.readdirSync(models).sort()
+ await p.click('#previewToggle')
+ await p.click('#previewCancel')
+ assert.equal(new URL(p.url()).search,'','cancel keeps the quality')
+ await p.click('#previewToggle')
+ await Promise.all([p.waitForURL(u=>u.searchParams.get('preview')==='1'),p.click('#previewConfirm')])
+ await shown()
+ assert.match(await p.locator('.A .previewTag').innerText(),/軽量プレビュー.*2 枚.*1536/,'preview is marked with the actual count')
+ assert.equal(await p.textContent('#qualityState'),'軽量プレビュー中')
+ assert.equal(await p.textContent('.A .stats'),stats,'geometry counts unchanged')
+ for(const id of ['visionOpen','inspectionOpen','save'])assert(await p.locator('#'+id).isDisabled(),id+' disabled in preview')
+ assert(await p.locator('.A .heading .adopt').isDisabled(),'adoption disabled in preview')
+ const refused=await p.evaluate(()=>window.PRISMD.inspect({kind:'mesh'}).then(()=>'',e=>e.message))
+ assert.match(refused,/軽量プレビュー/,'inspection API refuses the preview')
+ await p.click('#previewToggle')
+ await Promise.all([p.waitForURL(u=>!u.search),p.click('#previewConfirm')])
+ await shown()
+ assert.equal(await p.locator('.previewTag').count(),0,'back to full quality')
+ assert(await p.locator('#visionOpen').isEnabled(),'CV available again')
+ assert.deepEqual(fs.readdirSync(models).sort(),before,'preview adds no model files')
+ assert(findByHash(models,digest(bytes)),'model bytes unchanged')
+}
+
 async function checkBrowser(base,dataDir){
  let pw=null
  for(const id of ['playwright-core','playwright']){try{pw=require(id);break}catch{}}
@@ -543,6 +693,8 @@ async function checkBrowser(base,dataDir){
   p.on('pageerror',e=>errors.push(String(e)))
   const requested=new Set()
   p.on('request',r=>requested.add(new URL(r.url()).pathname))
+  const missing=[]
+  p.on('response',r=>{const {pathname}=new URL(r.url());if(r.status()>=400&&/\.(js|css|wasm)$/.test(pathname))missing.push(pathname)})
   const loaded=modules=>modules.filter(m=>requested.has(m))
   const csp=[]
   await p.exposeFunction('astraSmokeCsp',d=>{csp.push(String(d))})
@@ -852,6 +1004,13 @@ async function checkBrowser(base,dataDir){
   }
   assert.equal(referenceMap(),secondMap,'switching leaves reference map unchanged')
   assert(findByHash(path.join(folder,'References'),digest(drawing)),'original reference kept')
+  // The first selection is superseded while its file is still being read.
+  await p.evaluate(titles=>{for(const t of titles)[...document.querySelectorAll('.item')].find(row=>row.title===t).click()},[secondTitle,firstTitle])
+  await p.waitForFunction(t=>document.querySelector('.item.A')?.title===t&&document.querySelector('.A canvas')?.hidden===false,firstTitle)
+  await checkBounds(p)
+  await checkRendering(p)
+  await checkPreview(p,folder,upload)
+  await shot('astra-05-after-preview.png')
   const frames=()=>p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
   const realArt=process.env.ASTRA_TEST_ART
   const reals=[['ASTRA_TEST_FBX','fbx','astra-04-fbx.png'],['ASTRA_TEST_GLB','glb','astra-05-glb.png']].filter(([k])=>process.env[k])
@@ -889,6 +1048,7 @@ async function checkBrowser(base,dataDir){
   assert.deepEqual(errors,[],'page errors')
   assert.deepEqual(csp,[],'csp violations')
   assert.deepEqual(remote,[],'remote requests')
+  assert.deepEqual(missing,[],'missing client files')
  }finally{await browser.close()}
 }
 
