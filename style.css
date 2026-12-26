@@ -62,7 +62,7 @@ aside nav{display:grid;grid-template-columns:1fr 1fr 1fr minmax(84px,1.23fr);gap
 aside nav button{padding:6px 3px;min-height:29px}
 
 /* The normal workspace has one model target and a read-only reference. */
-body:not(.repairing) #views .B .heading button:not(.letter,#openArt,#restoreArt),
+body:not(.repairing) #views .B .heading button:not(.letter,#openArt,#pinArt,#restoreArt),
 body:not(.repairing) #views .B .modes{display:none}
 body:not(.repairing) #views .B .letter:disabled{opacity:1;cursor:default}
 body:not(.repairing) #views .B .heading b{color:#126b64}
@@ -104,5 +104,12 @@ body:not(.repairing) #views .B .heading b{color:#126b64}
 @media(max-width:535px){header #sync,header #localModels{font-size:0;gap:0}header #sync svg,header #localModels svg{display:block}#switchWork{max-width:29vw}#switchWork svg:first-child{display:none}.workDialog{padding:18px}}
 @media(max-width:1100px){header>b,header .divider{display:none}#bar button{padding-inline:6px}}
 @media(max-width:820px){header #newWork{font-size:12px;white-space:nowrap}#bar button{padding-inline:4px}}
-body.repairing #openArt,body.repairing #restoreArt{display:none}
-body:not(.repairing) #views .B .heading :is(#openArt,#restoreArt):not([hidden]){display:flex;width:auto;color:#12635e;background:#d6eeea;white-space:nowrap;padding:5px 8px;font-size:11px}
+body.repairing #openArt,body.repairing #pinArt,body.repairing #restoreArt{display:none}
+body:not(.repairing) #views .B .heading :is(#openArt,#pinArt,#restoreArt):not([hidden]){display:flex;width:auto;color:#12635e;background:#d6eeea;white-space:nowrap;padding:5px 8px;font-size:11px}
+body:not(.repairing) #views .B .heading #pinArt[aria-pressed="true"]:not([hidden]){color:#fff;background:#12635e}
+body:not(.repairing) #views .B .heading :is(#openArt,#pinArt,#restoreArt):focus-visible{outline:2px solid #12635e;outline-offset:2px}
+/* Let the reference controls wrap in narrow panels without touching A. */
+@media(max-width:1100px){
+ body:not(.repairing) #views .B .heading{flex-wrap:wrap;height:auto;row-gap:4px}
+ body:not(.repairing) #views .B .heading b{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+}
