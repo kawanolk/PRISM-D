@@ -49,6 +49,7 @@ code { font-size: 11px; overflow-wrap: anywhere; }
 const list = (value) => (Array.isArray(value) ? value : []);
 const isObject = (value) => value !== null && typeof value === 'object';
 const pad = (number) => String(number).padStart(2, '0');
+const imagePath = (step, image) => `images/step-${pad(step + 1)}_image-${pad(image + 1)}.png`;
 const escapeHtml = (value) => String(value ?? '')
   .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
   .replace(/[&<>"'`]/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -107,7 +108,12 @@ function toBase64(bytes) {
   return parts.join('');
 }
 
-const fromBase64 = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+function fromBase64(text) {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
 
 function table(headers, rows) {
   const cell = (value) => `<td${typeof value === 'number' ? ' class="num"' : ''}>${escapeHtml(formatValue(value))}</td>`;
@@ -132,13 +138,14 @@ function conditionRows(step) {
 
 const stepTitle = (step) => step?.label || KINDS[step?.kind] || step?.kind || '名称なし';
 
-function stepHtml(result, index) {
+function stepHtml(result, index, compact) {
   const step = result.step ?? {};
   const metrics = list(result.rows).map((row) => [row?.label, row?.value, row?.unit ?? '']);
   const warnings = list(result.warnings).map((text) => `<li>${escapeHtml(text)}</li>`).join('');
   const images = list(result.images).map((image, i) => {
     const label = escapeHtml(image.label || `画像 ${i + 1}`);
-    return `<figure><figcaption>${label}</figcaption><img alt="${label}" src="data:image/png;base64,${checkPng(image.url)}"></figure>`;
+    const src = compact ? imagePath(index, i) : `data:image/png;base64,${checkPng(image.url)}`;
+    return `<figure><figcaption>${label}</figcaption><img alt="${label}" src="${src}"></figure>`;
   }).join('');
   let raw = JSON.stringify({ step, rows: result.rows, data: result.data }, replacer, 2);
   if (raw.length > LIMITS.rawChars) raw = `${raw.slice(0, LIMITS.rawChars)}\n…以降は省略しました。全データはJSON形式で出力してください。`;
@@ -150,7 +157,7 @@ ${images ? `<div class="images">${images}</div>` : '<p>画像はありません�
 <details><summary>生データを表示</summary><pre>${escapeHtml(raw)}</pre></details></section>`;
 }
 
-function reportHtml(report) {
+function reportHtml(report, compact = false) {
   const date = new Date(report.createdAt);
   const created = Number.isNaN(date.getTime()) ? formatValue(report.createdAt)
     : date.toLocaleString('ja-JP', { dateStyle: 'long', timeStyle: 'medium' });
@@ -165,7 +172,7 @@ function reportHtml(report) {
   ]);
   return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${compact ? "'self' file:" : 'data:'}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(report.name || '検査レポート')}</title><style>${STYLE}</style></head><body>
 <header><h1>${escapeHtml(report.name || '検査レポート')}</h1>
@@ -174,7 +181,7 @@ function reportHtml(report) {
 <p class="note">このレポートは確認作業の補助資料です。合否や承認を示すものではありません。記載した角度・範囲・条件以外は検査していません。</p></header>
 <section><h2>対象モデル</h2>${table(['区分', '名称', 'モデルID', 'ダイジェスト'], models)}</section>
 <section><h2>検査一覧</h2>${table(['番号', '名称', '種別', '対象', '画像数', '警告数'], summary)}</section>
-${report.steps.map(stepHtml).join('\n')}
+${report.steps.map((result, i) => stepHtml(result, i, compact)).join('\n')}
 </body></html>`;
 }
 
@@ -216,12 +223,12 @@ function collectTables(value, path = 'data', depth = 0, tables = []) {
   return tables;
 }
 
-function reportZip(report, json) {
-  const files = { 'report.html': [strToU8(reportHtml(report)), { level: 1 }], 'report.json': [strToU8(json), { level: 1 }] };
+function reportZip(report, json, compact = false) {
+  const files = { 'report.html': [strToU8(reportHtml(report, compact)), { level: 1 }], 'report.json': [strToU8(json), { level: 1 }] };
   report.steps.forEach((result, i) => {
     const prefix = `step-${pad(i + 1)}`;
     list(result.images).forEach((image, n) => {
-      files[`images/${prefix}_image-${pad(n + 1)}.png`] = [fromBase64(checkPng(image.url)), { level: 0 }];
+      files[imagePath(i, n)] = [fromBase64(checkPng(image.url)), { level: 0 }];
     });
     const metrics = list(result.rows).map((row) => [row?.label, row?.value, row?.unit]);
     files[`csv/${prefix}_metrics.csv`] = [toCsv(['項目', '値', '単位'], metrics), { level: 1 }];
@@ -235,10 +242,82 @@ function reportZip(report, json) {
   return zipSync(files);
 }
 
+const exportId = (report) => String(report.id ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48) || 'export';
+
+// 画像の実体は images/ の1組だけにし、HTMLとJSONからは相対パスで参照する。
+function compactJson(report) {
+  const steps = report.steps.map((step, i) => ({
+    ...step, images: list(step.images).map((image, n) => ({ ...image, url: imagePath(i, n) })),
+  }));
+  return JSON.stringify({ ...report, steps }, replacer, 2);
+}
+
+// inspection-zip-worker.js と、Workerを使えない場合の代替処理で共用する。
+export async function makeZipExport(report, format) {
+  if (format !== 'compact') return makeExport(report, 'zip');
+  validate(report);
+  const base64 = toBase64(reportZip(report, compactJson(report), true));
+  return { name: `inspection-report-${exportId(report)}-compact.zip`, mime: 'application/zip', base64 };
+}
+
+const WORKER_READY_TIMEOUT = 10000;
+const WORKER_JOB_TIMEOUT = 120000;
+
+// Workerを利用できない場合はnullを返す。検証エラーなど処理自体の失敗は例外にする。
+async function exportInWorker(report, format) {
+  let worker;
+  try {
+    worker = new Worker(new URL('./inspection-zip-worker.js', import.meta.url), { type: 'module' });
+  } catch {
+    return null;
+  }
+  let timer;
+  let ready = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(() => resolve(null), WORKER_READY_TIMEOUT);
+      worker.onerror = (event) => {
+        event.preventDefault();
+        resolve(null);
+      };
+      worker.onmessageerror = () => resolve(null);
+      worker.onmessage = ({ data }) => {
+        if (ready) {
+          if (data?.result) resolve(data.result);
+          else reject(new Error(data?.error || 'ZIPの作成に失敗しました。'));
+          return;
+        }
+        if (data?.result || data?.error) {
+          resolve(null);
+          return;
+        }
+        ready = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => reject(new Error('ZIPの作成が時間内に完了しませんでした。')), WORKER_JOB_TIMEOUT);
+        try {
+          worker.postMessage({ report, format });
+        } catch {
+          resolve(null);
+        }
+      };
+    });
+  } finally {
+    clearTimeout(timer);
+    worker.onmessage = worker.onmessageerror = worker.onerror = null;
+    worker.terminate();
+  }
+}
+
+export async function exportReportAsync(report, format = 'html') {
+  if (!['html', 'json', 'zip', 'compact'].includes(format)) throw new Error('出力形式は html・json・zip・compact から選んでください。');
+  if (format === 'html' || format === 'json') return makeExport(report, format);
+  return (await exportInWorker(report, format)) ?? makeZipExport(report, format);
+}
+
 export async function makeExport(report, format = 'html') {
   if (!['html', 'json', 'zip'].includes(format)) throw new Error('出力形式は html・json・zip から選んでください。');
   validate(report);
-  const id = String(report.id ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48) || 'export';
+  const id = exportId(report);
   const name = `inspection-report-${id}.${format}`;
   if (format === 'html') return { name, mime: 'text/html;charset=utf-8', base64: toBase64(strToU8(reportHtml(report))) };
   const json = JSON.stringify(report, replacer, 2);

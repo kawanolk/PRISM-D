@@ -8,6 +8,13 @@ const CAMERA_DISTANCE = 10;
 const MAX_PITCH = 89.99;
 const MODES = ['color', 'clay', 'wire', 'mask', 'albedo', 'grid'];
 const FLAT_MODES = ['mask', 'albedo', 'grid'];
+const CONTEXT_LOST = '3D描画が停止しているため、撮影できません。';
+
+// 高速撮影で使い回す描画先の上限。MSAAの分も含めた概算で管理する。
+const POOL_MAX_TARGETS = 4;
+const POOL_IDLE_MS = 5000;
+const POOL_BYTES = 128 * 1024 * 1024;
+const POOL_BYTES_LOW = 48 * 1024 * 1024;
 
 // 陰影なしの表示へ引き継ぐ、描画結果に関わる設定。
 const ALBEDO_KEYS = [
@@ -575,25 +582,24 @@ function prepareLights(p, mode, name, camera, changes) {
   else prepareNormalLights(p, name, camera, changes);
 }
 
+// 描画先の設定。使い回すときの照合にも使う。
+const targetSettings = (renderer) => ({
+  colorSpace: T.SRGBColorSpace,
+  internalFormat: 'RGBA8',
+  samples: Math.min(4, renderer.capabilities.maxSamples),
+  generateMipmaps: false,
+});
+
 function createTarget(renderer, size) {
-  const target = new T.WebGLRenderTarget(size, size, {
-    colorSpace: T.SRGBColorSpace,
-    internalFormat: 'RGBA8',
-    samples: Math.min(4, renderer.capabilities.maxSamples),
-    generateMipmaps: false,
-  });
+  const target = new T.WebGLRenderTarget(size, size, targetSettings(renderer));
   // 本画面と同じく、シェーダー側でトーンマッピングとsRGB変換を行わせる。
   // RGBA8を明示し、書き込み時の二重変換を防ぐ。
   target.isXRRenderTarget = true;
   return target;
 }
 
-function readTarget(renderer, target) {
-  const size = target.width;
+function toCanvas(pixels, size) {
   const stride = size * 4;
-  const pixels = new Uint8Array(stride * size);
-  renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
-
   const { canvas, context } = createCanvas(size);
   const image = context.createImageData(size, size);
   for (let y = 0; y < size; y += 1) {
@@ -605,7 +611,144 @@ function readTarget(renderer, target) {
   return canvas;
 }
 
-export function shoot(p, options) {
+function readTarget(renderer, target) {
+  const size = target.width;
+  const pixels = new Uint8Array(size * size * 4);
+  renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+  return toCanvas(pixels, size);
+}
+
+// 高速撮影用の描画先を、レンダラーごとに上限付きで保管する。
+const pools = new WeakMap();
+
+// 解決先の色と深度、MSAAの色と深度（各4バイト）を合わせた概算。
+const targetBytes = (target) => target.width * target.height * 8 * (1 + target.samples);
+
+// 空きVRAMは取得できないため、端末の区分による上限と、実際に使った描画先の大きさから控えめに決める。
+const classBudget = () =>
+  (navigator.deviceMemory ?? 4) <= 4 ? POOL_BYTES_LOW : POOL_BYTES;
+
+const poolBudget = (pool) => Math.min(classBudget(), (pool.observed || Infinity) * 2);
+
+const poolBytes = (pool) =>
+  [...pool.entries].reduce((sum, entry) => sum + targetBytes(entry.target), 0);
+
+function discardTarget(pool, entry) {
+  pool.entries.delete(entry);
+  entry.target.dispose();
+}
+
+function discardIdle(pool) {
+  for (const entry of [...pool.entries]) {
+    if (!entry.busy) discardTarget(pool, entry);
+  }
+  if (!pool.entries.size) pool.observed = 0;
+}
+
+function getPool(renderer) {
+  let pool = pools.get(renderer);
+  if (pool) return pool;
+  pool = { entries: new Set(), timer: 0, observed: 0 };
+  pools.set(renderer, pool);
+  // 使用中のものは印だけ付け、返却時に破棄する。
+  renderer.domElement.addEventListener('webglcontextlost', () => {
+    for (const entry of pool.entries) entry.lost = true;
+    clearTimeout(pool.timer);
+    discardIdle(pool);
+  });
+  return pool;
+}
+
+// 上限に収まるまで、使われていない描画先を古い順に破棄する。
+function trimPool(pool, extraBytes = 0, extraCount = 0) {
+  let bytes = extraBytes + poolBytes(pool);
+  for (const entry of [...pool.entries]) {
+    if (bytes <= poolBudget(pool) && pool.entries.size + extraCount <= POOL_MAX_TARGETS) return;
+    if (entry.busy) continue;
+    bytes -= targetBytes(entry.target);
+    discardTarget(pool, entry);
+  }
+}
+
+function acquireTarget(renderer, size) {
+  const pool = getPool(renderer);
+  const key = JSON.stringify([size, targetSettings(renderer)]);
+  clearTimeout(pool.timer);
+  const idle = [...pool.entries].find((entry) => !entry.busy && entry.key === key);
+  if (idle) {
+    idle.busy = true;
+    return { entry: idle, hit: true };
+  }
+  const target = createTarget(renderer, size);
+  pool.observed = Math.max(pool.observed, targetBytes(target));
+  trimPool(pool, targetBytes(target), 1);
+  const entry = { key, target, busy: true, lost: false };
+  pool.entries.add(entry);
+  return { entry, hit: false };
+}
+
+function releaseTarget(renderer, entry, reusable) {
+  const pool = getPool(renderer);
+  entry.busy = false;
+  pool.entries.delete(entry);
+  if (reusable && !entry.lost) pool.entries.add(entry);
+  else entry.target.dispose();
+  trimPool(pool);
+  clearTimeout(pool.timer);
+  if (pool.entries.size) pool.timer = setTimeout(discardIdle, POOL_IDLE_MS, pool);
+}
+
+// 報告用。値は描画先の寸法からの概算で、実際のVRAM使用量や空き容量ではない。
+export function targetMemory(panels) {
+  const renderers = new Set(panels.map((p) => p?.r).filter(Boolean));
+  const used = [...renderers].map((renderer) => pools.get(renderer)).filter(Boolean);
+  const sum = (read) => used.reduce((total, pool) => total + read(pool), 0);
+  return {
+    estimated: true,
+    deviceMemoryGB: navigator.deviceMemory ?? null,
+    targets: sum((pool) => pool.entries.size),
+    bytes: sum(poolBytes),
+    largestBytes: Math.max(0, ...used.map((pool) => pool.observed)),
+    budgetBytes: sum(poolBudget) || classBudget(),
+  };
+}
+
+// 読み取りを開始する。完了は待たず、呼び出し元が先に画面の状態を戻せるようにする。
+function startRead(renderer, target) {
+  const size = target.width;
+  const pixels = new Uint8Array(size * size * 4);
+  if (typeof renderer.readRenderTargetPixelsAsync !== 'function') {
+    renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+    return { pixels, done: null };
+  }
+  const done = renderer.readRenderTargetPixelsAsync(target, 0, 0, size, size, pixels);
+  // 待つ前に別の処理が失敗しても、未処理の拒否にしない。
+  done.catch(() => {});
+  // 待機中の同期読み取りを妨げないよう、読み取り用バッファの束縛を外す。
+  const gl = renderer.getContext();
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  return { pixels, done };
+}
+
+async function finishRead(renderer, done) {
+  const canvas = renderer.domElement;
+  let onLost;
+  const lost = new Promise((_, reject) => {
+    onLost = () => reject(new Error(CONTEXT_LOST));
+    canvas.addEventListener('webglcontextlost', onLost);
+  });
+  try {
+    await Promise.race([done, lost]);
+  } catch (error) {
+    throw error ?? new Error('描画結果を読み取れませんでした。');
+  } finally {
+    canvas.removeEventListener('webglcontextlost', onLost);
+  }
+  if (renderer.getContext().isContextLost()) throw new Error(CONTEXT_LOST);
+}
+
+// 指定を確かめ、撮影に使う値をまとめる。
+function checkShot(p, options) {
   const { yaw, pitch, focus, span, mode = 'color', light = 'normal', ids = null, size = 512 } = options;
   checkView({ yaw, pitch, focus, span });
   if (!MODES.includes(mode)) throw new Error(`表示方法「${mode}」には対応していません。`);
@@ -613,47 +756,102 @@ export function shoot(p, options) {
 
   const renderer = p.r;
   if (renderer.getContext().isContextLost()) {
-    throw new Error('3D描画が停止しているため、撮影できません。');
+    throw new Error(CONTEXT_LOST);
   }
 
   const finalSize = outputSize(size);
   // 線が細くならないよう、ワイヤー表示は等倍で描画する。
   const scale = mode === 'wire' ? 1 : 2;
   const renderSize = Math.min(finalSize * scale, renderer.capabilities.maxTextureSize);
+  return {
+    renderer,
+    finalSize,
+    renderSize,
+    angle: { yaw, pitch, focus, span },
+    mode,
+    light,
+    ids,
+  };
+}
+
+// 描画と読み取りの開始までを同期で行い、画面の状態を必ず戻してから返す。
+function renderShot(p, shot, acquire, read) {
+  const { renderer, angle, mode, light, ids } = shot;
   const previousTarget = renderer.getRenderTarget();
   const previousFace = renderer.getActiveCubeFace();
   const previousLevel = renderer.getActiveMipmapLevel();
   const changes = createChanges();
   const resources = [];
-  let target = null;
-  let rendered;
 
   try {
     p.scene.updateMatrixWorld(true);
-    const camera = createCamera(p, { yaw, pitch, focus, span });
+    const camera = createCamera(p, angle);
     prepareObjects(p, mode, ids, changes, resources);
     prepareLights(p, mode, light, camera, changes);
     changes.set(p.scene, 'background', new T.Color(0xffffff));
     changes.set(p.scene, 'overrideMaterial', null);
     changes.set(renderer, 'autoClear', true);
 
-    target = createTarget(renderer, renderSize);
+    const target = acquire();
     renderer.setRenderTarget(target);
     renderer.render(p.scene, camera);
-    rendered = readTarget(renderer, target);
+    return read(target);
   } finally {
     changes.restore();
     p.scene.updateMatrixWorld(true);
     renderer.setRenderTarget(previousTarget, previousFace, previousLevel);
-    target?.dispose();
     for (const resource of resources) resource.dispose();
     if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
   }
+}
 
+function fitCanvas(rendered, finalSize) {
   if (rendered.width === finalSize) return rendered;
   const { canvas, context } = createCanvas(finalSize);
   context.drawImage(rendered, 0, 0, finalSize, finalSize);
   return canvas;
+}
+
+export function shoot(p, options) {
+  const shot = checkShot(p, options);
+  const { renderer, renderSize, finalSize } = shot;
+  let target = null;
+  let rendered;
+  const acquire = () => {
+    target = createTarget(renderer, renderSize);
+    return target;
+  };
+  try {
+    rendered = renderShot(p, shot, acquire, () => readTarget(renderer, target));
+  } finally {
+    target?.dispose();
+  }
+  return fitCanvas(rendered, finalSize);
+}
+
+// shoot() と同じ画像を、描画先の使い回しと非同期の読み取りで作る。
+export async function shootAsync(p, options, record = null) {
+  const shot = checkShot(p, options);
+  const { renderer, renderSize, finalSize } = shot;
+  const { root } = p;
+  let lease = null;
+  let reusable = false;
+  let pixels;
+  const acquire = () => {
+    lease = acquireTarget(renderer, renderSize);
+    return lease.entry.target;
+  };
+  try {
+    const read = renderShot(p, shot, acquire, (target) => startRead(renderer, target));
+    if (read.done) await finishRead(renderer, read.done);
+    pixels = read.pixels;
+    reusable = true;
+  } finally {
+    if (lease) releaseTarget(renderer, lease.entry, reusable);
+  }
+  record?.(lease.hit ? 'poolHit' : 'poolMiss', 0);
+  if (p.root !== root) throw new Error('撮影中にモデルが切り替わったため、中止しました。');
+  return fitCanvas(toCanvas(pixels, renderSize), finalSize);
 }
 
 /* ---------- 設定画 ---------- */

@@ -1,5 +1,5 @@
 // 検査セットの1手順を実行する。画面操作やレポート全体の管理は行わない。
-import { parts, view, shoot, geometry, projectHeat } from './inspection-render.js'
+import { parts, view, shoot, shootAsync, geometry, projectHeat } from './inspection-render.js'
 
 const KINDS = {
   compare: '比較', three: '三者比較', layers: '材質別表示', measure: '寸法測定',
@@ -28,6 +28,7 @@ const NEEDS_B = ['three', 'surface']
 const ACCEPTS_B = ['compare', 'silhouette', 'lines', 'vertices', 'collision']
 const MAX_REFERENCE_BYTES = 10 * 1024 * 1024
 const MAX_REFERENCE_PIXELS = 64_000_000
+const ENCODE_LIMIT = 3
 
 // ワーカーの項目名 → [表示名, 単位, 倍率]。距離はメートルで届くため mm に直す。
 const FIELDS = {
@@ -75,6 +76,7 @@ export async function runStep(panels, step, signal, helpers) {
       ? selectParts(helpers, b, step.targetB ?? step.target, step.material, 'B の対象')
       : [],
     reference: null,
+    encoder: helpers.fast === true ? createEncoder(signal, helpers) : null,
     rows: [], warnings: [], images: [], data: {}
   }
   const usesReference = REFERENCE_KINDS.includes(step.kind) && step.reference
@@ -84,7 +86,12 @@ export async function runStep(panels, step, signal, helpers) {
   }
   addRow(ctx, '対象パーツ', ctx.target.length, '点')
   addRow(ctx, '縮尺', Number(ctx.mmPerPixel.toFixed(4)), 'mm/px')
-  await HANDLERS[step.kind](ctx)
+  try {
+    await HANDLERS[step.kind](ctx)
+    await ctx.encoder?.finish()
+  } finally {
+    ctx.encoder?.cancel()
+  }
   signal?.throwIfAborted()
   return {
     step: resolved,
@@ -544,11 +551,13 @@ async function runLines(ctx) {
 
 async function runWorker(ctx, file, message) {
   ctx.signal?.throwIfAborted()
+  const start = performance.now()
   const worker = ctx.helpers.openWorker(file, ctx.signal)
   try {
     return await worker.run(message)
   } finally {
     worker.close()
+    ctx.helpers.record?.('worker', performance.now() - start)
   }
 }
 
@@ -602,8 +611,68 @@ function addWarnings(ctx, result) {
   ctx.warnings.push(...[result.warnings ?? [], result.warning ?? []].flat().filter(Boolean).map(String))
 }
 
+// 変換は後から行う場合があるため、渡した後のキャンバスには描き込まないこと。
 function addImage(ctx, label, canvas) {
-  ctx.images.push({ label, url: canvas.toDataURL('image/png') })
+  const image = { label, url: '' }
+  ctx.images.push(image)
+  if (ctx.encoder) {
+    ctx.encoder.add(image, canvas)
+    return
+  }
+  const start = performance.now()
+  image.url = canvas.toDataURL('image/png')
+  ctx.helpers.record?.('encode', performance.now() - start)
+}
+
+// PNGへの変換を並行して進める。並びは addImage の順に保ち、失敗も先の画像から報告する。
+function createEncoder(signal, helpers) {
+  const jobs = []
+  const waiting = []
+  let active = 0
+  const next = () => {
+    while (active < ENCODE_LIMIT && waiting.length) {
+      active++
+      waiting.shift()().then(() => {
+        active--
+        next()
+      })
+    }
+  }
+  const encode = async (image, canvas) => {
+    signal?.throwIfAborted()
+    const start = performance.now()
+    image.url = await pngUrl(canvas)
+    helpers.record?.('encode', performance.now() - start)
+  }
+  return {
+    add(image, canvas) {
+      const job = new Promise((resolve, reject) => {
+        waiting.push(() => encode(image, canvas).then(resolve, reject))
+      })
+      // 結果は finish でまとめて確かめる。
+      job.catch(() => {})
+      jobs.push(job)
+      next()
+    },
+    async finish() {
+      const failed = (await Promise.allSettled(jobs)).find(({ status }) => status === 'rejected')
+      if (failed) throw failed.reason
+    },
+    cancel() {
+      waiting.length = 0
+    }
+  }
+}
+
+async function pngUrl(canvas) {
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) fail('画像をPNGに変換できません。')
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(reader.error ?? new Error('PNG画像を読み取れません。'))
+    reader.readAsDataURL(blob)
+  })
 }
 
 function jsonSafe(value) {
@@ -629,7 +698,14 @@ function captureB(ctx, mode = ctx.step.mode, list = ctx.targetB) {
 async function capture(ctx, panel, camera, mode, list) {
   ctx.signal?.throwIfAborted()
   const { size } = ctx
-  const source = await shoot(panel, { ...camera, ids: idsOf(list), mode, light: ctx.step.light, size })
+  const options = { ...camera, ids: idsOf(list), mode, light: ctx.step.light, size }
+  const record = (name, value) => ctx.helpers.record?.(name, value)
+  const start = performance.now()
+  const source = ctx.helpers.fast === true
+    ? await shootAsync(panel, options, record)
+    : shoot(panel, options)
+  record('render', performance.now() - start)
+  ctx.signal?.throwIfAborted()
   const canvas = whiteCanvas(size)
   canvas.getContext('2d').drawImage(source, 0, 0, size, size)
   return canvas

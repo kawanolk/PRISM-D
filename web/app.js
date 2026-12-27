@@ -6,7 +6,7 @@ import {setupVision} from './vision.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {hasToon,toonLights} from './mtoon.js'
 import {modelParser} from './loaders.js'
-import {ownedImages,PREVIEW_SIDE} from './textures.js'
+import {ownedImages,PREVIEW_SIDE,materialTextures,reuseGeometry,reuseTextures} from './textures.js'
 import {exactBounds} from './bounds.js'
 const $=s=>document.querySelector(s),icons=()=>lucide.createIcons(),icon=n=>'<i data-lucide="'+n+'"></i>',esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const types={texture:'テクスチャ',rig_model:'リグ',multiview_to_model:'四面図',uv_unwrap:'UV展開',import_model:'インポート',segment_model:'分割',local:'ローカル'}
@@ -309,8 +309,7 @@ function release(o,images){
  o?.traverse(m=>{m.geometry?.dispose();m.skeleton?.dispose();if(m.isInstancedMesh)m.dispose();if(m.material)for(const mat of [m.userData.original||m.material].flat())all.add(mat)})
  const textures=new Set()
  all.forEach(mat=>{
-  // MToon keeps its textures in uniforms.
-  for(const t of [...Object.values(mat),...Object.values(mat.uniforms||{}).map(u=>u?.value)])if(t?.isTexture)textures.add(t)
+  for(const t of materialTextures(mat))textures.add(t)
   mat.dispose()
  })
  textures.forEach(t=>t.dispose())
@@ -392,6 +391,7 @@ class Panel{
  if(this.tag)this.tag.hidden=true
  if(this.helper){this.scene.remove(this.helper);this.helper.dispose();this.helper=null}
  this.stage.querySelector('img')?.remove()
+ delete this.el.dataset.partialUpdate
  }
  async load(a,updating=false){
  if(!a||this.i&&!repairing)return
@@ -414,7 +414,8 @@ class Panel{
  this.stats.textContent=reason
  }
  if(!a.url)return preview(a.pic?'プレビュー画像のみ · 3D表示には書き出しが必要です':'モデル情報のみ · 3Dファイル未取得')
- const network=this.network=new AbortController(),images=ownedImages()
+ // Only GLB files of the library are refreshed live and need image digests.
+ const network=this.network=new AbortController(),images=ownedImages(a.ext==='GLB'&&!a.file)
  let made=null,shown=false
  try{
  const manager=new T.LoadingManager()
@@ -434,6 +435,10 @@ class Panel{
  const [{bytes,digest},parse]=await Promise.all([read(),modelParser(a.ext,manager,images,lite)])
  if(token!=this.token)return
  const o=made=await parse(bytes)
+ if(token!=this.token){release(o,images);return}
+ // Only a live GLB refresh can carry over what is already on the GPU.
+ const live=updating&&a.ext==='GLB'&&this.a?.ext==='GLB'&&!!this.root&&!!this.images
+ const digests=live?await Promise.all([this.images.digests(),images.digests()]):null
  if(token!=this.token){release(o,images);return}
  const group=new T.Group();group.add(o);if(a.ext=="FBX"&&a.type!="local")group.rotation.y=-Math.PI/2;group.updateMatrixWorld(true)
  let useMToon=false
@@ -464,7 +469,9 @@ class Panel{
    const delta=this.root.quaternion.clone().multiply(group.quaternion.clone().invert())
    group.position.applyQuaternion(delta);group.quaternion.copy(this.root.quaternion)
   }
+  const partial=live?{...reuseGeometry(this.root,group),textures:reuseTextures(this.root,group,this.images,images,digests,this.r)}:null
   this.unload()
+  if(partial)this.el.dataset.partialUpdate=JSON.stringify(partial)
   this.a=a;this.reference=false
   this.heading()
  }

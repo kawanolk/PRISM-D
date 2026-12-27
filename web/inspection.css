@@ -1945,6 +1945,30 @@
   font: 12px/1.5 Consolas, monospace;
 }
 
+#insSuite .diff {
+  position: relative;
+}
+
+#insSuite .diff > div {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 12px);
+  left: 0;
+  width: min(340px, 80vw);
+  padding: 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-panel);
+}
+
+#insSuite .diff select {
+  width: 100%;
+}
+
+#insSuite .perf {
+  margin: 8px 0;
+}
+
 #insSuite progress {
   width: 180px;
   accent-color: var(--ui-mint);

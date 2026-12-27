@@ -1,5 +1,16 @@
+import { clearFastCache } from './inspection-fast.js';
+
 const MAX_STEPS = 64;
 const MAX_RESULTS = 5;
+const TIMES = {
+  render: '描画', encode: '画像の変換', worker: '解析（ワーカー）',
+  poolHit: '描画資源の再利用', poolMiss: '描画資源の新規作成',
+};
+const REASONS = {
+  new: '初回', changed: 'モデルや表示状態の変化', evicted: '容量の上限で破棄済み', digest: 'モデルの照合値なし',
+  renderer: '描画環境を確認できない', state: '状態を確認できない', hash: '照合値を計算できない',
+  bypass: '全件の再検査のため再利用なし',
+};
 const MODES = { color: '通常', clay: '無地', wire: 'ワイヤー', albedo: '塗りのみ', grid: '格子', mask: 'マスク' };
 const DEFAULT_LAYERS = ['color', 'clay', 'albedo', 'grid'];
 const LIGHTS = { normal: '通常光', bright: '強い光', weak: '弱い光', left: '左から', right: '右から' };
@@ -111,6 +122,7 @@ const SHELL = `
       <button type="button" data-act="html">HTML</button>
       <button type="button" data-act="json">JSON</button>
       <button type="button" data-act="zip">ZIP</button>
+      <button type="button" data-act="compact">軽量ZIP</button>
       <span class="warn" data-el="stale" hidden>編集前の条件での結果</span>
     </div>
     <div data-el="results"></div>
@@ -118,7 +130,22 @@ const SHELL = `
 </div>
 <footer class="bar">
   <button type="button" class="main" data-act="run">検査を実行</button>
+  <button type="button" data-act="run-full" title="キャッシュを消去し、絞り込まずに全工程を検査します">全件を再検査</button>
   <button type="button" data-act="stop" disabled>中止</button>
+  <select data-field="runMode" aria-label="実行方法">
+    <option value="normal">通常</option>
+    <option value="fast">高速（変化のない工程を再利用）</option>
+    <option value="diff">差分（変更パーツで絞り込み）</option>
+  </select>
+  <details class="diff" data-el="diff" hidden>
+    <summary>変更パーツ <span data-el="diffCount"></span></summary>
+    <div>
+      <select data-field="changedParts" aria-label="変更パーツ" multiple size="8"></select>
+      <p class="muted">選んだパーツに関係する工程と、全体を対象にする工程、判断できない工程を実行します。未選択なら全工程が対象です。</p>
+      <p class="warn">絞り込んだ結果は限定範囲の確認で、全体の合格を示すものではありません。</p>
+    </div>
+  </details>
+  <button type="button" data-act="clear-cache">キャッシュを消去</button>
   <progress data-el="progress" max="1" value="0" hidden></progress>
   <span role="status"></span>
 </footer>
@@ -132,6 +159,8 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const messageOf = (error) => String(error?.message || error || '不明なエラー');
 const isImage = (url) => /^data:image\/(png|jpeg);base64,/.test(url || '');
+const seconds = (ms) => `${(ms / 1000).toLocaleString('ja-JP', { maximumFractionDigits: 2 })}秒`;
+const megabytes = (bytes) => `${(bytes / 1024 / 1024).toLocaleString('ja-JP', { maximumFractionDigits: 1 })} MB`;
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -228,6 +257,23 @@ function cleanStep(step) {
   }
   if (step.view) out.view = clone(step.view);
   return out;
+}
+
+// 変更パーツに関係する工程か調べる。全体を対象にする工程と、一致を確かめられない工程は残す。
+function touchesParts(step, changed, parts) {
+  const names = [...(parts.a || []), ...(parts.b || [])].map((part) => part.name.toLowerCase());
+  const selected = new Set(changed.map((name) => name.toLowerCase()));
+  const texts = [step.target];
+  if (step.targetB) texts.push(step.targetB);
+  // 遮蔽と交差は、相手の指定がなければ残りの全パーツを調べる。
+  if (step.other || step.kind === 'occlusion' || (step.kind === 'collision' && !step.selfOnly)) texts.push(step.other);
+  return texts.some((text) => {
+    const words = (text || '').toLowerCase().split(',').map((word) => word.trim()).filter(Boolean);
+    return !words.length || words.some((word) => {
+      const hits = names.filter((name) => (word.startsWith('=') ? name === word.slice(1) : name.includes(word)));
+      return !hits.length || hits.some((name) => selected.has(name));
+    });
+  });
 }
 
 function usesReference(step, hasReference) {
@@ -345,7 +391,10 @@ export function openDesk(api, projectKey) {
     } catch {
       content = sample();
     }
-    return { ...content, saved, active: 0, undo: [], tag: '', reference: null, referenceVersion: 0, results: [], shown: 0 };
+    return {
+      ...content, saved, active: 0, undo: [], tag: '', reference: null, referenceVersion: 0, results: [], shown: 0,
+      runMode: 'normal', changedParts: [],
+    };
   };
   if (!memory.has(projectKey)) memory.set(projectKey, createState());
   const state = memory.get(projectKey);
@@ -565,13 +614,45 @@ export function openDesk(api, projectKey) {
     select.hidden = !state.results.length;
     select.value = String(state.shown);
     const report = state.results[state.shown]?.report;
-    for (const act of ['html', 'json', 'zip']) $(`[data-act=${act}]`).disabled = !report;
+    for (const act of ['html', 'json', 'zip', 'compact']) $(`[data-act=${act}]`).disabled = !report;
     if (!report) {
       part('results').replaceChildren(h('p', { class: 'muted', text: '検査結果はまだありません。' }));
       return;
     }
     const models = `A: ${report.models?.a?.name || '不明'}　B: ${report.models?.b?.name || 'なし'}`;
-    part('results').replaceChildren(h('p', { class: 'muted', text: models }), ...(report.steps || []).map(renderResult));
+    part('results').replaceChildren(h('p', { class: 'muted', text: models }),
+      ...renderSummary(state.results[state.shown]), ...(report.steps || []).map(renderResult));
+  }
+
+  function renderSummary({ report, scope }) {
+    const nodes = [];
+    if (scope) {
+      nodes.push(h('p', {
+        class: 'warn',
+        text: `限定範囲の検査です。全${scope.total}工程のうち${scope.run}工程だけを実行しました（変更パーツ: ${scope.parts.join('、')}）。全体の合格を示すものではないため、最後に「全件を再検査」で確認してください。`,
+      }));
+    }
+    const stats = report.performance;
+    if (!stats) return nodes;
+    const { bytes, limitBytes, entries, hits, misses, hitRate, unstored, reasons } = stats.cache;
+    const rows = [
+      ...Object.entries(stats.times).map(([name, { count, ms }]) =>
+        [TIMES[name] || name, name.startsWith('pool') ? '—' : seconds(ms), `${count}回`]),
+      ...Object.entries(reasons).map(([reason, count]) => [`再計算の理由: ${REASONS[reason] || reason}`, '—', `${count}件`]),
+      ['キャッシュの再利用率', `${Math.round(hitRate * 100)}%`, `${hits} / ${hits + misses}件`],
+      ['キャッシュの使用量', `${megabytes(bytes)} / 上限 ${megabytes(limitBytes)}`, `${entries}件`],
+    ];
+    if (stats.memory) {
+      const { bytes: used, budgetBytes, targets } = stats.memory;
+      rows.push(['描画先の使用量（概算）', `${megabytes(used)} / 上限 ${megabytes(budgetBytes)}`, `${targets}件`]);
+    }
+    if (unstored) rows.push(['キャッシュへの保存を見送り', '—', `${unstored}件`]);
+    const reused = stats.steps.flatMap((step, i) => (step.cached ? [i + 1] : []));
+    nodes.push(h('details', { class: 'perf' },
+      h('summary', { text: `高速検査: ${seconds(stats.totalMs)}（再利用 ${hits}件・再計算 ${misses}件）` }),
+      h('p', { class: 'muted', text: reused.length ? `再利用した工程: ${reused.join('、')}` : '再利用した工程はありません' }),
+      table(['項目', '時間・容量', '回数'], rows)));
+    return nodes;
   }
 
   function renderResult(result, index) {
@@ -636,6 +717,12 @@ export function openDesk(api, projectKey) {
     fill('a', (parts.a || []).map((item) => `=${item.name}`));
     fill('b', parts.b.map((item) => `=${item.name}`));
     fill('materials', [...(parts.a || []), ...parts.b].flatMap((item) => item.materials || []));
+    const names = [...new Set([...(parts.a || []), ...parts.b].map((item) => item.name))];
+    state.changedParts = state.changedParts.filter((name) => names.includes(name));
+    input('changedParts').replaceChildren(...names.map((name) => h('option', {
+      value: name, text: name, selected: state.changedParts.includes(name),
+    })));
+    updateRun();
     refresh();
   }
 
@@ -671,7 +758,12 @@ export function openDesk(api, projectKey) {
 
   function updateRun() {
     $('[data-act=run]').disabled = Boolean(job);
+    $('[data-act=run-full]').disabled = Boolean(job);
+    $('[data-act=clear-cache]').disabled = Boolean(job);
     $('[data-act=stop]').disabled = !job;
+    input('runMode').value = state.runMode;
+    part('diff').hidden = state.runMode !== 'diff';
+    part('diffCount').textContent = state.changedParts.length ? `${state.changedParts.length}件` : '未選択';
     part('progress').hidden = !job;
     if (!job) part('progress').value = 0;
   }
@@ -700,7 +792,7 @@ export function openDesk(api, projectKey) {
     return null;
   }
 
-  async function run() {
+  async function run(full = false) {
     if (job) return;
     const own = { id: null, stop: false, finished: false };
     job = own;
@@ -721,7 +813,17 @@ export function openDesk(api, projectKey) {
         input(key)?.focus();
         throw new Error(`工程${bad + 1}: ${message}`);
       }
-      const payload = { name: state.name.trim() || '検査セット', steps: state.steps.map(cleanStep) };
+      const all = state.steps.map(cleanStep);
+      const chosen = !full && state.runMode === 'diff' ? [...state.changedParts] : [];
+      const steps = chosen.length ? all.filter((step) => touchesParts(step, chosen, parts)) : all;
+      if (!steps.length) {
+        throw new Error('変更パーツに関係する工程がありません。選択を見直すか「全件を再検査」を使ってください。');
+      }
+      const scope = steps.length < all.length ? { run: steps.length, total: all.length, parts: chosen } : null;
+      const name = state.name.trim() || '検査セット';
+      const payload = { name: scope ? `${name}（差分・限定範囲）` : name, steps };
+      if (state.runMode !== 'normal') payload.fast = true;
+      if (full) payload.clearCache = true;
       if (state.reference && state.steps.some((step) => usesReference(step, true))) payload.reference = state.reference;
       const key = runKey();
       own.id = (await api.submit(payload)).id;
@@ -730,14 +832,15 @@ export function openDesk(api, projectKey) {
       if (!result) return;
       own.finished = true;
       if (result.report) {
-        state.results.unshift({ id: own.id, report: result.report, key });
+        state.results.unshift({ id: own.id, report: result.report, key, scope });
         state.results.length = Math.min(state.results.length, MAX_RESULTS);
         state.shown = 0;
         renderResults();
         refresh();
       }
       if (result.state === 'failed') throw new Error(result.error || '検査に失敗しました。');
-      say(result.state === 'cancelled' ? '中止しました。' : '検査が終わりました。');
+      const finished = scope ? '検査が終わりました。限定範囲のため、全体の合格ではありません。' : '検査が終わりました。';
+      say(result.state === 'cancelled' ? '中止しました。' : finished);
     } catch (error) {
       if (own.id && !own.finished) api.cancel({ id: own.id }).catch(() => {});
       if (!disposed) say(messageOf(error), true);
@@ -751,6 +854,7 @@ export function openDesk(api, projectKey) {
     const entry = state.results[state.shown];
     if (!entry) return;
     button.disabled = true;
+    const started = performance.now();
     try {
       let file;
       try {
@@ -761,7 +865,7 @@ export function openDesk(api, projectKey) {
       if (disposed) return;
       const bytes = Uint8Array.from(atob(file.base64), (char) => char.charCodeAt(0));
       download(file.name, new Blob([bytes], { type: file.mime }));
-      say('レポートを書き出しました。');
+      say(`レポートを書き出しました。（${seconds(performance.now() - started)}、${megabytes(bytes.length)}）`);
     } finally {
       button.disabled = false;
     }
@@ -908,7 +1012,9 @@ export function openDesk(api, projectKey) {
       refresh();
       input('reference').focus();
     },
-    run,
+    run: () => run(),
+    'run-full': () => run(true),
+    'clear-cache': () => say(`キャッシュを消去しました。（${megabytes(clearFastCache())}）`),
     stop: async () => {
       if (!job) return;
       job.stop = true;
@@ -918,6 +1024,7 @@ export function openDesk(api, projectKey) {
     html: (el) => exportResult('html', el),
     json: (el) => exportResult('json', el),
     zip: (el) => exportResult('zip', el),
+    compact: (el) => exportResult('compact', el),
     zoom,
     close: () => dispose(),
   };
@@ -965,6 +1072,14 @@ export function openDesk(api, projectKey) {
     state.shown = Number(event.target.value);
     renderResults();
     refresh();
+  });
+  input('runMode').addEventListener('change', (event) => {
+    state.runMode = event.target.value;
+    updateRun();
+  });
+  input('changedParts').addEventListener('change', (event) => {
+    state.changedParts = Array.from(event.target.selectedOptions, (option) => option.value);
+    updateRun();
   });
   input('reference').addEventListener('change', (event) => guard(() => readReference(event.target.files[0])));
   input('import').addEventListener('change', (event) => {

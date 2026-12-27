@@ -33,6 +33,8 @@ const ASSETS: &[&str] = &[
     "inspection-suite.js",
     "inspection-run.js",
     "inspection-report.js",
+    "inspection-zip-worker.js",
+    "inspection-fast.js",
     "inspection-desk.js",
     "inspection.css",
     "node_modules/opencv-for-chrome-extensions/opencv.js",

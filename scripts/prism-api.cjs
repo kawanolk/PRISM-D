@@ -13,8 +13,10 @@ const KEEP_ALIVE_INTERVAL = 30_000;
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
 const MAX_LOG_CHARS = 64 * 1024;
 const CHUNK_CHARS = 4 * 1024 * 1024;
+const MAX_BATCH_ITEMS = 128;
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const FORMATS = {'.zip': 'zip', '.html': 'html', '.json': 'json'};
+const BATCH_KEYS = ['set', 'out', 'reference', 'fast', 'compact'];
 const METHODS = new Set([
   'listModels', 'loadModel', 'listParts', 'getCamera', 'setCamera',
   'runInspectionSet', 'submit', 'getResults', 'cancel',
@@ -22,7 +24,8 @@ const METHODS = new Set([
 ]);
 const USAGE = [
   '使い方: node scripts/prism-api.cjs <実行ファイル> <モデルA.glb|fbx> [モデルB.glb|fbx]',
-  '        [--set <検査.json> --out <新規.zip|.html|.json> [--reference <画像.png|jpg>]]'
+  '        [--set <検査.json> --out <新規.zip|.html|.json> [--reference <画像.png|jpg>]]',
+  '        [--batch <一括検査.json>]'
 ].join('\n');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -341,6 +344,21 @@ async function callApi(page, method, params) {
   return JSON.parse(await callRaw(page, method, params));
 }
 
+/** 検査セットを実行し、レポート本体を転送せずにIDだけを受け取る。 */
+async function runForId(page, params) {
+  const {id, error} = await page.evaluate(async params => {
+    try {
+      const report = await window.PRISMD.runInspectionSet(params);
+      return {id: report?.id ?? null};
+    } catch (error) {
+      return {error: String(error?.message ?? error)};
+    }
+  }, params);
+  if (error !== undefined) throw new Error(error);
+  if (id === null) throw new Error('検査結果のIDを取得できませんでした。');
+  return id;
+}
+
 function writeLine(text) {
   return new Promise((resolve, reject) => {
     process.stdout.write(`${text}\n`, error => (error ? reject(error) : resolve()));
@@ -415,33 +433,129 @@ async function readReference(file) {
   return `data:${mime};base64,${bytes.toString('base64')}`;
 }
 
-async function prepareBatch(options) {
-  if (!options.set && !options.out && !options.reference) return null;
-  if (!options.set || !options.out) throw usageError('--set と --out は両方指定してください。');
-  const out = path.resolve(options.out);
-  const format = FORMATS[path.extname(out).toLowerCase()];
-  if (!format) throw usageError('--out の拡張子は .zip / .html / .json にしてください。');
-  if (await fs.lstat(out).catch(() => null)) throw usageError('出力先のファイルは既に存在します。');
-
-  const source = await fs.readFile(await requireFile(options.set, '検査セット'), 'utf8');
-  let params;
+async function readJson(file, label) {
+  const source = await fs.readFile(await requireFile(file, label), 'utf8');
   try {
-    params = JSON.parse(source.trim());
+    return JSON.parse(source.trim());
   } catch {
-    throw usageError('検査セットをJSONとして読み取れません。');
+    throw usageError(`${label}をJSONとして読み取れません。`);
   }
-  if (!isObject(params)) throw usageError('検査セットはJSONオブジェクトにしてください。');
-  if (options.reference) params.reference = await readReference(options.reference);
-  return {params, out, format};
 }
 
-async function runBatch(page, {params, out, format}) {
-  const report = await callApi(page, 'runInspectionSet', params);
-  const exported = await callApi(page, 'exportReport', {id: report.id, format});
+async function readSet(file, reference, fast) {
+  const params = await readJson(file, '検査セット');
+  if (!isObject(params)) throw usageError('検査セットはJSONオブジェクトにしてください。');
+  if (reference) params.reference = await readReference(reference);
+  if (fast) params.fast = true;
+  return params;
+}
+
+async function checkOutput(file, label) {
+  const out = path.resolve(file);
+  const format = FORMATS[path.extname(out).toLowerCase()];
+  if (!format) throw usageError(`${label} の拡張子は .zip / .html / .json にしてください。`);
+  if (await fs.lstat(out).catch(() => null)) throw usageError('出力先のファイルは既に存在します。');
+  return {out, format};
+}
+
+async function prepareItem(item, index, base, outputs) {
+  if (!isObject(item)) throw usageError('各項目はJSONオブジェクトにしてください。');
+  const unknown = Object.keys(item).find(key => !BATCH_KEYS.includes(key));
+  if (unknown !== undefined) throw usageError(`不明な項目です: ${unknown}`);
+  for (const key of ['set', 'out', 'reference']) {
+    if (key === 'reference' && item[key] === undefined) continue;
+    if (typeof item[key] !== 'string' || !item[key].trim()) {
+      throw usageError(`${key} は空でない文字列にしてください。`);
+    }
+  }
+  for (const key of ['fast', 'compact']) {
+    if (item[key] !== undefined && typeof item[key] !== 'boolean') {
+      throw usageError(`${key} は true または false にしてください。`);
+    }
+  }
+  const {out, format} = await checkOutput(path.resolve(base, item.out), 'out');
+  if (item.compact && format !== 'zip') throw usageError('compact は .zip の出力でのみ使用できます。');
+  const parent = await fs.realpath(path.dirname(out)).catch(() => null);
+  if (!parent) throw usageError('出力先のフォルダーが見つかりません。');
+  const key = path.join(parent, path.basename(out)).normalize('NFC').toLowerCase();
+  if (outputs.has(key)) throw usageError('出力先が他の項目と重複しています。');
+  outputs.add(key);
+  const set = await requireFile(path.resolve(base, item.set), '検査セット');
+  const reference = item.reference
+    && await requireFile(path.resolve(base, item.reference), '参照画像', ['.png', '.jpg', '.jpeg']);
+  return {
+    out,
+    format: item.compact ? 'compact' : format,
+    info: {index, out},
+    load: () => readSet(set, reference, item.fast)
+  };
+}
+
+async function prepareList(file) {
+  const label = '一括検査ファイル';
+  const items = await readJson(file, label);
+  if (!Array.isArray(items) || !items.length || items.length > MAX_BATCH_ITEMS) {
+    throw usageError(`${label}は1〜${MAX_BATCH_ITEMS}件の配列にしてください。`);
+  }
+  const base = path.dirname(path.resolve(file));
+  const outputs = new Set();
+  const jobs = [];
+  for (const [index, item] of items.entries()) {
+    try {
+      jobs.push(await prepareItem(item, index, base, outputs));
+    } catch (error) {
+      error.message = `${index + 1}件目: ${error.message}`;
+      throw error;
+    }
+  }
+  return jobs;
+}
+
+async function prepareBatch(options) {
+  if (options.batch) {
+    if (options.set || options.out || options.reference) {
+      throw usageError('--batch は --set / --out / --reference と同時に指定できません。');
+    }
+    return prepareList(options.batch);
+  }
+  if (!options.set && !options.out && !options.reference) return null;
+  if (!options.set || !options.out) throw usageError('--set と --out は両方指定してください。');
+  const {out, format} = await checkOutput(options.out, '--out');
+  const params = await readSet(options.set, options.reference);
+  return [{out, format, load: async () => params}];
+}
+
+const seconds = ms => `${(ms / 1000).toFixed(2)}秒`;
+
+async function runBatch(page, {out, format, info, load}, label) {
+  const params = await load();
+  const started = performance.now();
+  const id = await runForId(page, params);
+  const ran = performance.now();
+  const exported = await callApi(page, 'exportReport', {id, format});
   const bytes = Buffer.from(exported.base64, 'base64');
+  const received = performance.now();
   await fs.writeFile(out, bytes, {flag: 'wx'});
-  const result = {reportId: report.id, mime: exported.mime, bytes: bytes.length};
+  const written = performance.now();
+  console.error([
+    `${label} 検査: ${seconds(ran - started)}`,
+    `書き出し: ${seconds(received - ran)}`,
+    `保存: ${seconds(written - received)}`
+  ].join(' / '));
+  const result = {...info, reportId: id, mime: exported.mime, bytes: bytes.length};
   await writeLine(JSON.stringify({id: 'batch', ok: true, result}));
+}
+
+async function runJobs(page, jobs) {
+  for (const [index, job] of jobs.entries()) {
+    const label = `[${index + 1}/${jobs.length}]`;
+    try {
+      await runBatch(page, job, label);
+    } catch (error) {
+      if (job.info) error.message = `${label} ${error.message}`;
+      throw error;
+    }
+  }
 }
 
 function parseArguments(args) {
@@ -454,7 +568,7 @@ function parseArguments(args) {
       continue;
     }
     const name = argument.slice(2);
-    if (!['set', 'out', 'reference'].includes(name)) throw usageError(`不明な指定です: ${argument}`);
+    if (!['set', 'out', 'reference', 'batch'].includes(name)) throw usageError(`不明な指定です: ${argument}`);
     if (Object.hasOwn(options, name)) throw usageError(`${argument} が重複しています。`);
     const value = args[index + 1];
     if (!value || value.startsWith('--')) throw usageError(`${argument} の値がありません。`);
@@ -469,11 +583,13 @@ async function main() {
   process.stdout.on('error', () => {});
   try {
     const {files: [binary, fileA, fileB], options} = parseArguments(process.argv.slice(2));
-    const batch = await prepareBatch(options);
+    const jobs = await prepareBatch(options);
+    const started = performance.now();
     await withSession(binary, fileA, fileB, async page => {
+      if (jobs) console.error(`起動・読み込み: ${seconds(performance.now() - started)}`);
       const models = await callApi(page, 'listModels', {});
       await writeLine(JSON.stringify({ready: true, models}));
-      await (batch ? runBatch(page, batch) : serve(page));
+      await (jobs ? runJobs(page, jobs) : serve(page));
     });
   } catch (error) {
     console.error(error.message);

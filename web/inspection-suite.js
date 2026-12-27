@@ -1,6 +1,7 @@
-import { parts, view, applyView } from './inspection-render.js';
+import { parts, view, applyView, targetMemory } from './inspection-render.js';
 import { runStep } from './inspection-run.js';
-import { makeExport } from './inspection-report.js';
+import { exportReportAsync } from './inspection-report.js';
+import { clearFastCache, createMonitor, readState } from './inspection-fast.js';
 
 const KINDS = ['compare', 'three', 'layers', 'measure', 'silhouette', 'occlusion', 'collision', 'surface', 'mesh', 'vertices', 'lines'];
 const MODES = ['color', 'clay', 'wire', 'albedo', 'grid', 'mask'];
@@ -157,6 +158,11 @@ async function sha256(dataUrl) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function hashReference(hashes, url) {
+  if (!hashes.has(url)) hashes.set(url, await sha256(url));
+  return hashes.get(url);
+}
+
 const withoutImages = (step) =>
   Object.fromEntries(
     Object.entries(copy(step ?? {})).filter(
@@ -233,12 +239,14 @@ export function createSuite(panels, helpers) {
     panel?.root === root && panel?.token === token && panel?.a?.id === id && isReady(panel) === ready;
 
   function enqueue(input) {
-    only(input, ['type', 'version', 'name', 'steps', 'reference']);
+    only(input, ['type', 'version', 'name', 'steps', 'reference', 'fast', 'clearCache']);
     if (input.type !== undefined || input.version !== undefined) {
       if (input.type !== 'prism-inspection-recipe') fail('対応していない検査セットの形式です。');
       if (input.version !== 1) fail('対応していない検査セットのバージョンです。');
     }
     const name = input.name === undefined ? '検査セット' : text(120, 1)(input.name, 'name');
+    const fast = input.fast === undefined ? false : flag(input.fast, 'fast');
+    const clearCache = input.clearCache === undefined ? false : flag(input.clearCache, 'clearCache');
     if (loading) fail('モデルの読み込み中です。完了後にやり直してください。');
     requireReady(a, '検査対象 A');
     if (b?.busy) fail('比較対象 B を読み込み中です。完了後にやり直してください。');
@@ -257,6 +265,8 @@ export function createSuite(panels, helpers) {
       id: createId(),
       name,
       steps,
+      fast,
+      clearCache,
       inputBytes: bytes,
       sources: [snapshot(a), snapshot(b)],
       state: 'queued',
@@ -331,12 +341,11 @@ export function createSuite(panels, helpers) {
     return digests;
   }
 
-  async function executeStep(job, step, hashes) {
-    const result = await runStep(panels, copy(step), job.controller.signal, helpers);
+  async function executeStep(job, step, hashes, stepHelpers) {
+    const result = await runStep(panels, copy(step), job.controller.signal, stepHelpers);
     const record = { ...withoutImages(step), ...withoutImages(result.step) };
     if (step.reference) {
-      if (!hashes.has(step.reference)) hashes.set(step.reference, await sha256(step.reference));
-      record.referenceSha256 ??= hashes.get(step.reference);
+      record.referenceSha256 ??= await hashReference(hashes, step.reference);
     }
     const images = (result.images ?? []).map(({ label, url }) => {
       if (typeof url !== 'string' || !url.startsWith('data:image/png;base64,')) fail('検査画像の形式が正しくありません。');
@@ -356,17 +365,25 @@ export function createSuite(panels, helpers) {
     const watch = setInterval(() => checkSources(job), 200);
     job.state = 'running';
     try {
+      if (job.clearCache) clearFastCache();
       const createdAt = new Date().toISOString();
       const digests = await verify(job);
       const hashes = new Map();
       const results = [];
       let bytes = 0;
+      const monitor = job.fast ? createMonitor({ bypass: job.clearCache }) : null;
+      const stepHelpers = monitor ? { ...helpers, fast: true, record: monitor.record } : helpers;
       for (const step of job.steps) {
-        const entry = await executeStep(job, step, hashes);
+        const referenceHash = monitor && step.reference ? await hashReference(hashes, step.reference) : null;
+        const read = () => readState(step, job.sources, digests);
+        const ticket = monitor && (await monitor.begin(step, referenceHash, read));
+        const entry = ticket?.hit ?? (await executeStep(job, step, hashes, stepHelpers));
         await verify(job);
-        bytes += entry.images.reduce((sum, image) => sum + image.url.length, 0);
-        bytes += JSON.stringify([entry.step, entry.rows, entry.warnings, entry.data]).length;
+        const size = entry.images.reduce((sum, image) => sum + image.url.length, 0)
+          + JSON.stringify([entry.step, entry.rows, entry.warnings, entry.data]).length;
+        bytes += size;
         if (bytes > LIMITS.report) fail('検査結果が大きすぎます。手順数か画像サイズを減らしてください。');
+        await monitor?.end(ticket, entry, size);
         results.push(entry);
         job.done += 1;
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -384,6 +401,7 @@ export function createSuite(panels, helpers) {
         createdAt,
         models: { a: modelA, b: modelB },
         steps: results,
+        ...(monitor && { performance: { ...monitor.summary(), memory: targetMemory([a, b]) } }),
       };
       finish(job, 'completed');
     } catch (error) {
@@ -488,12 +506,12 @@ export function createSuite(panels, helpers) {
 
     async exportReport(input) {
       only(input, ['id', 'report', 'format']);
-      const format = input.format === undefined ? 'html' : oneOf('html', 'json', 'zip')(input.format, 'format');
+      const format = input.format === undefined ? 'html' : oneOf('html', 'json', 'zip', 'compact')(input.format, 'format');
       if ((input.id === undefined) === (input.report === undefined)) fail('id と report のどちらか一方を指定してください。');
       const report = input.id === undefined ? input.report : copy(findJob(input.id).report);
       if (!report) fail('検査が完了していないため、レポートを書き出せません。');
       if (report.type !== 'prism-inspection-set' || report.version !== 1) fail('対応していないレポート形式です。');
-      const { name, mime, base64 } = await makeExport(report, format);
+      const { name, mime, base64 } = await exportReportAsync(report, format);
       return { name, mime, base64 };
     },
   };

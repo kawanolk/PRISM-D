@@ -28,6 +28,21 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 
 最初は `layers` で形と質感を確認し、`compare` か `three` で見た目の差を探します。その後、必要な箇所だけを `measure`、`collision`、`surface` で調べると、結果を読みやすくなります。
 
+### 高速検査と差分検査
+
+画面下の **実行方法** で選びます。
+
+| 実行方法 | 動作 |
+| --- | --- |
+| 通常 | キャッシュを使わず、全工程を検査する |
+| 高速 | モデル、表示状態、条件が前回と同じ工程の結果を再利用する |
+| 差分 | 手動で選んだ変更パーツに関係する工程だけに絞り、高速検査を行う |
+
+- 変更パーツは自動検出しません。全体を対象にする工程と、関係を判断できない工程は、選択にかかわらず実行します。未選択なら全工程が対象です。
+- 差分の結果は限定範囲の確認で、全体の合格を示すものではありません。最後に **全件を再検査** を押してください。キャッシュを消去し、全工程を検査します。
+- キャッシュは検査結果だけをページ内のメインメモリに保持します。上限は128件、合計96MBで、超えると長く使っていない結果から削除します。1件で24MBを超える結果は保存しません。ページを閉じるか再読み込みすると消えます。
+- メモリを空けたいときや最初から計算し直したいときは **キャッシュを消去** を押します。検査の実行中は使えません。APIでは `clearCache: true` を指定します。
+
 ### 保存される検査セット
 
 ```json
@@ -60,8 +75,8 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 | `listParts` | `{slot}` | `[{id, name, materials}]` |
 | `getCamera` | `{}` | `{yaw, pitch, focus, span}` |
 | `setCamera` | `{yaw, pitch, focus, span}` | 更新後のカメラ |
-| `runInspectionSet` | `{name, steps, reference?}` | 完了後の `Report` |
-| `submit` | `{name, steps, reference?}` | `{id}` |
+| `runInspectionSet` | `{name, steps, reference?, fast?, clearCache?}` | 完了後の `Report` |
+| `submit` | `{name, steps, reference?, fast?, clearCache?}` | `{id}` |
 | `getResults` | `{id}` | `{id, state, done, total, error?, report?}` |
 | `cancel` | `{id}` | 指定した検査を中止する |
 | `compare` | `Step` | `Report` |
@@ -72,7 +87,9 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 
 - `slot` は `'a'` または `'b'` です。
 - `state` は `queued`、`running`、`completed`、`cancelled`、`failed` のいずれかです。
-- `format` は `html`、`json`、`zip` のいずれかです。
+- `format` は `html`、`json`、`zip`、`compact` のいずれかです。省略時は `html` です。
+- `fast: true` で高速検査を行います。省略時は `false` です。変更パーツによる絞り込みは画面だけの機能なので、APIでは必要な工程だけを `steps` に渡してください。
+- `clearCache: true` で、検査の開始時に高速検査のキャッシュを消去します。
 - `loadModel` は、その枠に表示中のモデルを置き換えます。指定できるのは `listModels` が返すIDだけです。
 
 ### すぐに結果を受け取る
@@ -207,6 +224,23 @@ setTimeout(() => URL.revokeObjectURL(url), 1000);
 
 HTMLはオフラインで閲覧と印刷ができます。JSONは自動処理、ZIPはまとめての保管に向いています。
 
+ZIPは、互換性を保つ通常の `zip` が標準です。軽量ZIPは `compact` を明示したときだけ使います。既存のツールで読み取る場合や、相手の環境が分からない場合は `zip` を選んでください。
+
+### 高速検査の計測値
+
+`fast: true` で実行したレポートには `performance` が加わります。画面では結果の先頭にある **高速検査** から確認できます。
+
+| 項目 | 内容 |
+| --- | --- |
+| `totalMs` | 検査にかかった時間。モデルの読み込みとレポートの書き出しは含まない |
+| `times` | 処理別の `count` と `ms`。`render` は描画、`encode` は画像の変換、`poolHit` は描画資源を再利用した回数 |
+| `cache` | 使用量 `bytes`、上限 `limitBytes`、件数 `entries`、再利用 `hits`、再計算 `misses`、再利用率 `hitRate`（0〜1）、保存の見送り `unstored`、再計算の理由 `reasons` |
+| `steps` | 工程ごとの `cached` と `ms`。再計算した工程には `reason` が付く |
+
+時間の単位はミリ秒です。並行する処理があるため、`times` の合計は `totalMs` と一致しません。時間を比べるときは、GPU、モデル、検査条件、キャッシュの状態を揃えてください。
+
+再計算の理由は、`new` が初回、`changed` がモデルや表示状態の変化、`evicted` が上限による削除、`bypass` がキャッシュを使わない実行です。`state`、`renderer`、`digest`、`hash` は、状態や照合値を確認できず、安全のため再計算したことを表します。`unstored` は、1件の上限を超えた場合や、検査の前後で状態が一致しなかった場合などに増えます。
+
 ## コマンドライン
 
 `scripts/prism-api.cjs` は、専用の一時環境でPRISM-Dとヘッドレス版Chromiumを起動します。作業中の画面を変えずに検査したいときは、開いているセッションを操作せず、こちらを使ってください。
@@ -229,6 +263,7 @@ npx --no-install playwright-core install chromium
 
 ```text
 node scripts/prism-api.cjs <binary> <trial.glb> [old.glb] [--set <set.json> --out <new .html|.json|.zip> [--reference <art.png|jpeg>]]
+node scripts/prism-api.cjs <binary> <trial.glb> [old.glb] --batch <batch.json>
 ```
 
 モデルには、GLBまたはFBXのファイルを明示します。最初がA、次がBです。
@@ -258,9 +293,30 @@ if ($LASTEXITCODE -ne 0) { throw '検査に失敗しました。' }
 
 `--out` には新しいファイル名を指定します。既存のファイルは上書きしません。参照画像を使う場合は `--reference .\art.png` を追加します。
 
+### 複数の検査を1回の起動で実行する
+
+`--batch` では、同じモデルを開いたまま複数の検査セットを順番に実行します。起動とモデルの読み込みは1回だけで、高速検査のキャッシュも項目間で引き継ぎます。次の内容を `batch.json` として保存します。
+
+```json
+[
+  { "set": "front.json", "out": "front.zip", "fast": true },
+  { "set": "side.json", "out": "side.zip", "reference": "art.png", "fast": true, "compact": true }
+]
+```
+
+```powershell
+node scripts/prism-api.cjs $binary .\trial.glb .\old.glb --batch .\batch.json
+```
+
+- 1〜128件を指定できます。相対パスは `batch.json` のあるフォルダーを基準にします。
+- `set` と `out` は必須です。`reference`、`fast`、`compact` は省略できます。`compact: true` は `.zip` の出力だけで使え、省略時は通常のZIPになります。
+- 出力先のフォルダーは先に作成してください。既存のファイルや重複する出力先は指定できません。`--set`、`--out`、`--reference` とは併用できません。
+- 途中で失敗すると、残りの項目は実行せずに終了します。それまでに保存したファイルは残ります。
+- 起動・読み込みの時間と、項目ごとの検査、書き出し、保存の時間を標準エラー出力に表示します。
+
 ### 標準入力から操作する
 
-`--set` を省略すると、1行に1つのJSONを受け付けます。起動後、最初に準備完了の行が出力されます。
+`--set` と `--batch` をどちらも省略すると、1行に1つのJSONを受け付けます。起動後、最初に準備完了の行が出力されます。
 
 ```json
 {"ready":true,"models":[]}
@@ -355,7 +411,10 @@ node client.cjs .\target\release\prism-d.exe .\trial.glb
 
 ### 容量と公開範囲
 
-- 高解像度の画像や工程が多いとメモリを消費します。上限に達したら、工程を分けるか `size` を下げてください。
+- 高解像度の画像や工程が多いとメモリを消費します。上限に達したら、必要なレポートを書き出してから高速検査のキャッシュを消去し、工程を複数の検査セットに分けてください。キャッシュの上限96MBに、表示中のモデルや実行中の検査、レポートの使用量は含まれません。
+- 高速検査で再利用する描画資源の上限は、ブラウザーの `deviceMemory` を目安にします。これは端末のメインメモリの概数で、VRAMの容量や空きではありません。VRAM不足を確実に防ぐものではないため、描画が不安定なときは、GPUを使う他のアプリやタブを閉じ、工程を分けるか通常の検査を使ってください。
+- 高速検査を選んでも、ハードウェアGPUの使用は保証されません。GPUでの描画を確かめる必要がある場合は、レンダラーを検査するコマンドラインを使い、表示された名前を記録してください。
+- モデルの更新時にGPUへの転送を変更部分だけに抑えられるのは、条件が揃う場合に限ります。詳しくは [README](README.md#ソースから起動) を参照してください。
 - モデルや画像を外部へ送信しません。検査結果によってモデルが自動的に採用されることもありません。
 - レポートには、モデル名、部品名、ダイジェスト、レンダー画像などが含まれます。参照画像を使った比較画像に、その絵柄が残ることもあります。共有する前に内容を確認してください。
 
