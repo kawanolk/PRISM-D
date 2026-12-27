@@ -138,6 +138,7 @@ async function suite(page, output) {
   let asyncId;
   let html;
   let zip;
+  let suiteInput;
 
   await check('モデルとパーツの一覧・読み込み', async () => {
     const before = await api('inspect', small('mesh'));
@@ -190,7 +191,8 @@ async function suite(page, output) {
       lines: { cvMode: 'edges' },
     };
     const steps = KINDS.map((kind) => small(kind, options[kind]));
-    report = await api('runInspectionSet', { name: EVIL, steps, reference });
+    suiteInput = { name: EVIL, steps, reference };
+    report = await api('runInspectionSet', suiteInput);
     checkReport(report, KINDS);
     assert.equal(report.name, EVIL);
     assert.ok(report.models.b?.digest, 'Bの情報がありません');
@@ -288,6 +290,56 @@ async function suite(page, output) {
     assert.ok([...files.keys()].some((name) => /\.png$/i.test(name)), 'ZIPに画像がありません');
     readZip(await save({ id: asyncId, format: 'zip' }));
     await rejected('exportReport', { id: asyncId, format: 'exe' }, '不明な形式');
+  });
+
+  await check('高速検査の再実行とキャッシュの一致', async () => {
+    assert.ok(report && suiteInput, '比較元の検査結果がありません');
+    const digests = (images) => limited(page.evaluate(async (list) => {
+      const results = [];
+      for (const { label, url } of list) {
+        const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (char) => char.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+        const sha256 = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+        results.push({ label, width: canvas.width, height: canvas.height, sha256 });
+      }
+      return results;
+    }, images), '画像の照合');
+    // 統計の置き場所は固定せず、steps 以外にある「〜hit(s)」の数値を集める。見つからなければ失敗とする。
+    const countHits = (value) => Object.entries(value ?? {}).reduce((found, [key, item]) => {
+      if (key === 'steps') return found;
+      if (typeof item === 'number') return /hits?$/i.test(key) ? [...found, item] : found;
+      return item && typeof item === 'object' ? [...found, ...countHits(item)] : found;
+    }, []);
+    const expected = [];
+    for (const { images } of report.steps) expected.push(await digests(images));
+    const camera = await api('getCamera');
+    const hits = [];
+    for (const extra of [{ clearCache: true }, {}]) {
+      const run = await api('runInspectionSet', { ...suiteInput, fast: true, ...extra });
+      checkReport(run, KINDS);
+      assert.equal(run.models.a.digest, report.models.a.digest);
+      assert.equal(run.models.b?.digest, report.models.b?.digest);
+      for (const [i, result] of run.steps.entries()) {
+        const before = report.steps[i];
+        for (const key of ['step', 'rows', 'warnings']) {
+          assert.deepEqual(result[key], before[key], `${KINDS[i]}: ${key}が通常の検査と一致しません`);
+        }
+        assert.deepEqual(await digests(result.images), expected[i], `${KINDS[i]}: 画像が通常の検査と一致しません`);
+      }
+      sameCamera(await api('getCamera'), camera);
+      const found = countHits(run);
+      assert.ok(found.length, `キャッシュの統計がありません（項目: ${Object.keys(run).join(', ')}）`);
+      hits.push(found.reduce((sum, count) => sum + count, 0));
+    }
+    assert.ok(hits[1] > hits[0], `再実行でキャッシュが使われていません: ${hits.join(' → ')}`);
   });
 
   const panel = page.locator('#insSuite');

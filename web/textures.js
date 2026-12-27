@@ -4,23 +4,41 @@ export const PREVIEW_SIDE=1536
 
 // The bitmaps and blob URLs belong to a single load. They stay open while the
 // model is shown, because a lost WebGL context has to upload them again.
-export function ownedImages(){
- const bitmaps=new Set(),urls=new Set()
+// Untracked images are not hashed and are never carried over to another load.
+export function ownedImages(tracked=true){
+ const bitmaps=new Set(),urls=new Set(),keys=new Map()
  let closed=false
  return {
-  reduced:0,
-  add(bitmap){
+  reduced:0,tracked,
+  add(bitmap,key){
    // Decoding can finish after the load was discarded.
    if(closed)bitmap.close()
-   else bitmaps.add(bitmap)
+   else{bitmaps.add(bitmap);if(key)keys.set(bitmap,key)}
    return bitmap
   },
   addUrl(url){urls.add(url)},
+  // Bitmaps with the digest of their encoded bytes, where one is known.
+  async digests(){
+   const found=await Promise.all([...keys].map(async([bitmap,key])=>[bitmap,await key]))
+   return new Map(found.filter(([,key])=>key))
+  },
+  // Hands an open bitmap over to another load.
+  move(bitmap,to){
+   if(!bitmaps.delete(bitmap))return false
+   to.add(bitmap,keys.get(bitmap))
+   keys.delete(bitmap)
+   return true
+  },
+  drop(bitmap){
+   if(!bitmaps.delete(bitmap))return
+   keys.delete(bitmap)
+   bitmap.close()
+  },
   dispose(){
    closed=true
    for(const bitmap of bitmaps)bitmap.close()
    for(const url of urls)URL.revokeObjectURL(url)
-   bitmaps.clear();urls.clear()
+   bitmaps.clear();urls.clear();keys.clear()
   }
  }
 }
@@ -66,6 +84,171 @@ async function decodeSmall(url,images){
  return bitmap
 }
 
+// Identifies embedded image data by its encoded bytes. Null means unknown,
+// and such an image is always uploaded again.
+async function contentKey(url){
+ try{
+  const blob=await (await fetch(url)).blob()
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))
+  return blob.type+':'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')
+ }catch{return null}
+}
+
+// MToon keeps its textures in uniforms.
+export function materialTextures(mat){
+ return [...Object.values(mat),...Object.values(mat.uniforms||{}).map(u=>u?.value)].filter(t=>t?.isTexture)
+}
+
+function sceneTextures(root){
+ const found=new Set()
+ root.traverse(m=>{
+  if(m.material)for(const mat of [m.userData.original||m.material].flat())for(const t of materialTextures(mat))found.add(t)
+ })
+ return found
+}
+
+// One file can be decoded to different sizes, so the size is part of the key.
+const imageKey=(bitmap,digests)=>digests.get(bitmap)?digests.get(bitmap)+'|'+bitmap.width+'x'+bitmap.height:null
+
+// Carries images over whose encoded bytes are identical. The new textures share
+// the old Source, so three finds the uploaded copy. Call this before the old
+// model is released: initTexture takes a reference that outlives its disposal.
+export function reuseTextures(oldRoot,newRoot,from,to,[before,after],renderer){
+ const known=new Map(),spare=new Set(),lost=renderer.getContext().isContextLost()
+ for(const t of sceneTextures(oldRoot)){
+  const bitmap=t.source?.data,key=imageKey(bitmap,before)
+  if(!key)continue
+  if(!known.has(key))known.set(key,{source:t.source,bitmap,uploaded:false,moved:false})
+  const entry=known.get(key)
+  if(t.source===entry.source&&!lost&&renderer.properties.get(t).__webglTexture)entry.uploaded=true
+ }
+ for(const t of sceneTextures(newRoot)){
+  const bitmap=t.source?.data,entry=known.get(imageKey(bitmap,after))
+  if(!entry)continue
+  entry.moved||=from.move(entry.bitmap,to)
+  if(!entry.moved)continue
+  t.source=entry.source
+  spare.add(bitmap)
+  // Without this the image is simply uploaded on the next draw.
+  if(!entry.uploaded)continue
+  let ready=false
+  try{renderer.initTexture(t);ready=!!renderer.properties.get(t).__webglTexture}catch{}
+  // A failed upload must not count as current, so the next draw repeats it.
+  if(!ready){entry.uploaded=false;t.needsUpdate=true}
+ }
+ spare.forEach(bitmap=>to.drop(bitmap))
+ return spare.size
+}
+
+const RANGE_GAP=64,MAX_RANGES=32
+// Start and count of every changed run. Runs close together are joined.
+export function changedRanges(old,next){
+ const ranges=[]
+ let start=-1,end=0
+ for(let i=0;i<next.length;i++){
+  if(old[i]===next[i])continue
+  if(start<0)start=i
+  else if(i-end>RANGE_GAP){ranges.push([start,end-start]);start=i}
+  end=i+1
+ }
+ if(start>=0)ranges.push([start,end-start])
+ return ranges.length>MAX_RANGES?[[ranges[0][0],end-ranges[0][0]]]:ranges
+}
+
+// Attributes whose memory overlaps another one in the scene. Writing to these
+// in place could change a different mesh.
+function sharedAttributes(root){
+ const spans=new Map(),seen=new Set(),shared=new Set()
+ root.traverse(({geometry:g})=>{
+  if(!g||seen.has(g))return
+  seen.add(g)
+  for(const attribute of [g.index,...Object.values(g.attributes),...Object.values(g.morphAttributes).flat()]){
+   const array=attribute?.array
+   if(!array)continue
+   if(!spans.has(array.buffer))spans.set(array.buffer,[])
+   spans.get(array.buffer).push({attribute,start:array.byteOffset,end:array.byteOffset+array.byteLength})
+  }
+ })
+ for(const list of spans.values()){
+  list.sort((a,b)=>a.start-b.start)
+  let last=null
+  for(const span of list){
+   if(last&&span.start<last.end)shared.add(last.attribute).add(span.attribute)
+   if(!last||span.end>last.end)last=span
+  }
+ }
+ return shared
+}
+
+// Plain and skinned meshes by their place in the scene, without those sharing a geometry.
+function simpleMeshes(root){
+ const found=new Map(),uses=new Map()
+ const walk=(o,path)=>{
+  if(o.geometry)uses.set(o.geometry,(uses.get(o.geometry)||0)+1)
+  if(o.isMesh&&(o.type==='Mesh'||o.type==='SkinnedMesh')&&!o.isInstancedMesh&&!o.isBatchedMesh)found.set(path,o)
+  o.children.forEach((child,i)=>walk(child,path+'/'+i+JSON.stringify(child.name)))
+ }
+ walk(root,'')
+ for(const [path,o] of found)if(uses.get(o.geometry)>1)found.delete(path)
+ return found
+}
+
+// Old and new attributes in pairs, or null when the layouts differ.
+function attributePairs(old,next){
+ if([old,next].some(g=>g.type!=='BufferGeometry'||Object.keys(g.morphAttributes).length))return null
+ const names=Object.keys(old.attributes)
+ if(!old.attributes.position||names.length!==Object.keys(next.attributes).length||!old.index!==!next.index)return null
+ if(JSON.stringify(old.groups)!==JSON.stringify(next.groups)||old.drawRange.start!==next.drawRange.start||old.drawRange.count!==next.drawRange.count)return null
+ const pairs=names.map(name=>[old.attributes[name],next.attributes[name]])
+ if(old.index)pairs.push([old.index,next.index])
+ return pairs.every(([a,b])=>b&&a.isBufferAttribute&&!a.isInstancedBufferAttribute&&a.constructor===b.constructor&&a.array.constructor===b.array.constructor&&a.array.length===b.array.length&&['itemSize','normalized','usage','gpuType'].every(k=>a[k]===b[k]))?pairs:null
+}
+
+const sameValues=(a,b)=>a.array.every((value,i)=>value===b.array[i])
+
+// The new mesh keeps its own skeleton, so both have to bind the geometry alike.
+function sameSkin(a,b){
+ if(a.type!==b.type)return false
+ if(!a.isSkinnedMesh)return true
+ const x=a.skeleton,y=b.skeleton,old=a.geometry.attributes,next=b.geometry.attributes
+ return !!x&&!!y&&a.bindMode===b.bindMode&&a.bindMatrix.equals(b.bindMatrix)&&x.bones.length===y.bones.length
+  &&x.bones.every((bone,i)=>bone?.name===y.bones[i]?.name&&x.boneInverses[i].equals(y.boneInverses[i]))
+  &&['skinIndex','skinWeight'].every(k=>old[k]&&next[k]&&sameValues(old[k],next[k]))
+}
+
+// Moves the old geometry into the new scene and uploads only what changed. The
+// unused new geometry goes to the old mesh and is freed with it.
+export function reuseGeometry(oldRoot,newRoot){
+ const counts={geometries:0,buffers:0,bytes:0}
+ const before=simpleMeshes(oldRoot),shared=new Set([...sharedAttributes(oldRoot),...sharedAttributes(newRoot)])
+ for(const [path,mesh] of simpleMeshes(newRoot)){
+  const previous=before.get(path)
+  if(!previous)continue
+  const old=previous.geometry,next=mesh.geometry,pairs=attributePairs(old,next)
+  if(!pairs||pairs.flat().some(a=>shared.has(a))||!sameSkin(previous,mesh))continue
+  // A changed index could leave the cached wireframe of the old geometry stale.
+  if(old.index&&!sameValues(old.index,next.index))continue
+  for(const [a,b] of pairs){
+   const ranges=changedRanges(a.array,b.array)
+   if(!ranges.length)continue
+   for(const [start,count] of ranges){
+    a.array.set(b.array.subarray(start,start+count),start)
+    a.addUpdateRange(start,count)
+    counts.bytes+=count*a.array.BYTES_PER_ELEMENT
+   }
+   // A hidden panel draws nothing, so its pending ranges would pile up.
+   if(a.updateRanges.length>MAX_RANGES){a.clearUpdateRanges();a.addUpdateRange(0,a.array.length)}
+   a.needsUpdate=true
+   counts.buffers++
+  }
+  old.name=next.name;old.userData=next.userData
+  old.computeBoundingBox();old.computeBoundingSphere()
+  previous.geometry=next;mesh.geometry=old
+  counts.geometries++
+ }
+ return counts
+}
+
 // A GLTFLoader plugin. It wraps the image loader of this one parser only.
 export function imagePlugin(images,lite){
  return parser=>{
@@ -74,7 +257,8 @@ export function imagePlugin(images,lite){
   if(loader.isImageBitmapLoader){
    const {manager}=loader,load=loader.load.bind(loader)
    loader.load=(url,onLoad,onProgress,onError)=>{
-    const done=bitmap=>onLoad(images.add(bitmap))
+    const key=images.tracked&&/^(blob|data):/.test(url)?contentKey(url):null
+    const done=bitmap=>onLoad(images.add(bitmap,key))
     if(!lite||!/^(blob|data):/.test(url))return load(url,done,onProgress,onError)
     manager.itemStart(url)
     decodeSmall(url,images).then(done).catch(e=>{manager.itemError(url);onError?.(e)}).finally(()=>manager.itemEnd(url))
