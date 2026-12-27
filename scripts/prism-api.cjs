@@ -138,10 +138,9 @@ function launchBrowser() {
     handleSIGINT: false,
     handleSIGTERM: false,
     handleSIGHUP: false,
+    ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
     args: [
-      '--use-angle=swiftshader',
-      '--enable-unsafe-swiftshader',
-      '--ignore-gpu-blocklist',
+      ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
       '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
     ]
   });
@@ -161,9 +160,37 @@ async function openPage(browser, origin) {
   return context.newPage();
 }
 
+const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|lavapipe|basic render|\bwarp\b|software/i;
+const GENERIC_RENDERER = /^(?:|webkit webgl|webgl|mozilla|angle|generic renderer)$/i;
+
+async function assertHardwareRenderer(page) {
+  let renderer;
+  try {
+    const canvas = page.locator('.A .stage canvas').first();
+    await canvas.waitFor({state: 'attached', timeout: 30000});
+    renderer = await canvas.evaluate(element => {
+      const gl = element.getContext('webgl2');
+      if (!gl) return null;
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '').trim();
+    });
+  } catch (error) {
+    throw new Error(`描画に使うGPUを確認できませんでした: ${error.message}`, {cause: error});
+  }
+  if (renderer === null) throw new Error('WebGL2を利用できません。GPUドライバーとChromiumの設定を確認してください。');
+  console.error(`GPUレンダラー: ${renderer || '不明'}`);
+  if (SOFTWARE_RENDERER.test(renderer)) {
+    throw new Error(`ソフトウェア描画が使われているため中止しました: ${renderer}。GPUドライバーを確認してください。`);
+  }
+  if (GENERIC_RENDERER.test(renderer)) {
+    throw new Error(`ハードウェアGPUの使用を確認できないため中止しました: ${renderer || '不明'}`);
+  }
+}
+
 async function importModels(page, origin, fileA, fileB) {
   await page.goto(`${origin}/`);
   await page.waitForLoadState('networkidle');
+  await assertHardwareRenderer(page);
   await page.locator('#file').setInputFiles(fileA);
   await page.locator('.A .stats b').first().waitFor({state: 'visible', timeout: LOAD_TIMEOUT});
   if (fileB) {
