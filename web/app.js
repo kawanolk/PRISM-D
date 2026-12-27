@@ -338,7 +338,7 @@ class Panel{
  buttons[2].onclick=()=>{let s=prompt('表示名',title(this.a));if(s?.trim()){names[this.a.id]=s.trim();localStorage[pref('names')]=JSON.stringify(names);for(let p of panels)if(p.a)p.heading();list()}}
  this.buttons=el.querySelectorAll('.modes button');this.buttons.forEach((b,j)=>b.onclick=()=>this.mode(j))
  buttons[3].onclick=()=>{if(!this.root)return;let q=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.PI/2);this.root.position.applyQuaternion(q);this.root.quaternion.premultiply(q);this.dirty=true}
- const r=this.r=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})
+ const r=this.r=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true,powerPreference:'high-performance'})
  r.setPixelRatio(Math.min(2,devicePixelRatio));this.stage.append(r.domElement)
  r.domElement.addEventListener('webglcontextrestored',()=>this.dirty=true)
  if(lite){this.tag=document.createElement('div');this.tag.className='previewTag';this.tag.hidden=true;this.stage.append(this.tag)}

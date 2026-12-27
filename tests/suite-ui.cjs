@@ -383,7 +383,23 @@ async function main() {
   assert.ok(target && other, 'PROCESS_A_TARGET と PROCESS_A_BLOCK を指定してください');
   const output = path.resolve(outputArg);
   fs.mkdirSync(output);
-  await withSession(binary, fileA, fileB, (page) => suite(page, output));
+  await withSession(binary, fileA, fileB, async (page) => {
+    const gpu = await page.locator('.A .stage canvas').first().evaluate((canvas) => {
+      const gl = canvas.getContext('webgl2');
+      const info = gl?.getExtension('WEBGL_debug_renderer_info');
+      return {
+        renderer: gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '') : '',
+        powerPreference: gl?.getContextAttributes()?.powerPreference
+      };
+    });
+    if (!gpu.renderer || /swiftshader|llvmpipe|softpipe|lavapipe|basic render|\bwarp\b|software|^webkit webgl$/i.test(gpu.renderer)) {
+      throw new Error(`AのビューアーがハードウェアGPUで描画されていません: ${gpu.renderer || '不明'}`);
+    }
+    if (gpu.powerPreference !== 'high-performance') {
+      throw new Error(`AのビューアーのpowerPreferenceが想定と異なります: ${gpu.powerPreference}`);
+    }
+    await suite(page, output);
+  });
   console.log('すべての検査に合格しました');
 }
 
