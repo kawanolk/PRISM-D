@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { normalView } from './mtoon.js';
 
 const MAX_VERTICES = 10_000_000;
 const MAX_INDICES = 60_000_000;
@@ -6,8 +7,8 @@ const MIN_SIZE = 256;
 const MAX_SIZE = 800;
 const CAMERA_DISTANCE = 10;
 const MAX_PITCH = 89.99;
-const MODES = ['color', 'clay', 'wire', 'mask', 'albedo', 'grid'];
-const FLAT_MODES = ['mask', 'albedo', 'grid'];
+const MODES = ['color', 'clay', 'wire', 'mask', 'albedo', 'grid', 'normal', 'relief'];
+const FLAT_MODES = ['mask', 'albedo', 'grid', 'normal', 'relief'];
 const CONTEXT_LOST = '3D描画が停止しているため、撮影できません。';
 
 // 高速撮影で使い回す描画先の上限。MSAAの分も含めた概算で管理する。
@@ -452,6 +453,7 @@ function createFlatMaterials(p, mode, resources) {
   const replace = (source, hasUv) => {
     if (!source || source.visible === false || isOutline(source)) return hidden();
     if (mode === 'mask') return cached('mask', () => solid(0x000000));
+    if (mode === 'normal' || mode === 'relief') return cached(source, () => normalView(source, mode));
     if (mode === 'albedo') return cached(source, () => createAlbedoMaterial(source));
     if (!hasUv) return cached('missing', () => solid(0xd8a0c8));
     return cached('grid', () => solid(0xffffff, gridTexture()));
@@ -478,7 +480,7 @@ function prepareObjects(p, mode, ids, changes, resources) {
   const geometries = new Set([...(selected ?? [])].map((mesh) => mesh.geometry));
   const override = { clay: p.clay, wire: p.wire }[mode];
   const flat = FLAT_MODES.includes(mode) ? createFlatMaterials(p, mode, resources) : null;
-  const meshesOnly = mode === 'mask' || mode === 'grid';
+  const meshesOnly = mode !== 'albedo' && FLAT_MODES.includes(mode);
   const reveal = [];
 
   p.scene.traverse((object) => {
@@ -580,6 +582,18 @@ function prepareLights(p, mode, name, camera, changes) {
 
   if (useToon) prepareToonLights(p, LIGHTS[name], camera, changes);
   else prepareNormalLights(p, name, camera, changes);
+}
+
+// 法線マップの強さを 0 にする。効き目を、ある・なしの差で確かめるために使う。
+function flattenNormals(p, changes) {
+  const done = new Set();
+  for (const { mesh } of parts(p)) {
+    for (const material of [colorMaterial(mesh)].flat()) {
+      if (!material?.normalMap || !material.normalScale || done.has(material)) continue;
+      done.add(material);
+      changes.copy(material.normalScale, new T.Vector2(0, 0));
+    }
+  }
 }
 
 // 描画先の設定。使い回すときの照合にも使う。
@@ -749,7 +763,7 @@ async function finishRead(renderer, done) {
 
 // 指定を確かめ、撮影に使う値をまとめる。
 function checkShot(p, options) {
-  const { yaw, pitch, focus, span, mode = 'color', light = 'normal', ids = null, size = 512 } = options;
+  const { yaw, pitch, focus, span, mode = 'color', light = 'normal', ids = null, size = 512, flatNormals = false } = options;
   checkView({ yaw, pitch, focus, span });
   if (!MODES.includes(mode)) throw new Error(`表示方法「${mode}」には対応していません。`);
   if (!Object.hasOwn(LIGHTS, light)) throw new Error(`照明「${light}」には対応していません。`);
@@ -771,12 +785,13 @@ function checkShot(p, options) {
     mode,
     light,
     ids,
+    flatNormals,
   };
 }
 
 // 描画と読み取りの開始までを同期で行い、画面の状態を必ず戻してから返す。
 function renderShot(p, shot, acquire, read) {
-  const { renderer, angle, mode, light, ids } = shot;
+  const { renderer, angle, mode, light, ids, flatNormals } = shot;
   const previousTarget = renderer.getRenderTarget();
   const previousFace = renderer.getActiveCubeFace();
   const previousLevel = renderer.getActiveMipmapLevel();
@@ -786,6 +801,7 @@ function renderShot(p, shot, acquire, read) {
   try {
     p.scene.updateMatrixWorld(true);
     const camera = createCamera(p, angle);
+    if (flatNormals) flattenNormals(p, changes);
     prepareObjects(p, mode, ids, changes, resources);
     prepareLights(p, mode, light, camera, changes);
     changes.set(p.scene, 'background', new T.Color(0xffffff));

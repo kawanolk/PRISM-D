@@ -2,9 +2,12 @@ import { parts, view, applyView, targetMemory } from './inspection-render.js';
 import { runStep } from './inspection-run.js';
 import { exportReportAsync } from './inspection-report.js';
 import { clearFastCache, createMonitor, readState } from './inspection-fast.js';
+import { readPlan } from './inspection-vrm-plan.js';
 
-const KINDS = ['compare', 'three', 'layers', 'measure', 'silhouette', 'occlusion', 'collision', 'surface', 'mesh', 'vertices', 'lines'];
-const MODES = ['color', 'clay', 'wire', 'albedo', 'grid', 'mask'];
+const KINDS = ['compare', 'three', 'layers', 'measure', 'silhouette', 'occlusion', 'collision', 'surface', 'mesh', 'vertices', 'lines',
+  'vrmRules', 'vrmSprings', 'vrmClip'];
+const VRM_KINDS = ['vrmRules', 'vrmSprings', 'vrmClip'];
+const MODES = ['color', 'clay', 'wire', 'albedo', 'grid', 'mask', 'normal', 'relief'];
 const REFERENCE_KINDS = ['compare', 'three', 'silhouette'];
 const VIEW_KEYS = ['yaw', 'pitch', 'focus', 'span'];
 const MB = 1024 * 1024;
@@ -134,6 +137,8 @@ const checkStep = checkFields({
   reference: dataImage,
   useB: flag,
   selfOnly: flag,
+  config: (value, name) =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value : fail(`${name} はオブジェクトで指定してください。`),
 });
 
 const isReady = (panel) => Boolean(panel?.root && !panel.busy && !panel.missing && !panel.reference);
@@ -199,6 +204,11 @@ export function createSuite(panels, helpers) {
     }
     if (reference && acceptsReference && (step.kind === 'three' || step.useB !== true)) step.reference ??= reference;
     if (step.kind === 'three' && !step.reference) fail(`${name}: 三者比較には参照画像が必要です。`);
+
+    if (VRM_KINDS.includes(step.kind)) {
+      if (!a.vrm?.info.version) fail(`${name}: VRM のモデルを A に開いてください。`);
+      readPlan(step.config, { needsChecks: step.kind === 'vrmClip' });
+    } else if (step.config) fail(`${name}: config は ${VRM_KINDS.join(' / ')} で使えます。`);
 
     const needsB = ['three', 'surface'].includes(step.kind);
     if (needsB && step.useB === false) fail(`${name}: ${step.kind} には比較対象 B が必要なため、useB: false は指定できません。`);
@@ -342,7 +352,10 @@ export function createSuite(panels, helpers) {
   }
 
   async function executeStep(job, step, hashes, stepHelpers) {
-    const result = await runStep(panels, copy(step), job.controller.signal, stepHelpers);
+    const result = await runStep(panels, copy(step), job.controller.signal, stepHelpers, (detail) => {
+      job.detail = detail;
+    });
+    job.detail = null;
     const record = { ...withoutImages(step), ...withoutImages(result.step) };
     if (step.reference) {
       record.referenceSha256 ??= await hashReference(hashes, step.reference);
@@ -364,6 +377,9 @@ export function createSuite(panels, helpers) {
     const { signal } = job.controller;
     const watch = setInterval(() => checkSources(job), 200);
     job.state = 'running';
+    // 検査中は揺れを止め、途中で形が変わらないようにする。
+    const swaying = panels.map((panel) => panel?.vrm).filter(Boolean);
+    swaying.forEach((vrm) => vrm.hold());
     try {
       if (job.clearCache) clearFastCache();
       const createdAt = new Date().toISOString();
@@ -409,10 +425,13 @@ export function createSuite(panels, helpers) {
       finish(job, job.cancelled ? 'cancelled' : 'failed', reason?.message || '検査に失敗しました。');
     } finally {
       clearInterval(watch);
+      swaying.forEach((vrm) => vrm.release());
     }
   }
 
-  const progress = ({ id, state, done, total, error }) => ({ id, state, done, total, ...(error && { error }) });
+  const progress = ({ id, state, done, total, error, detail }) => ({
+    id, state, done, total, ...(error && { error }), ...(state === 'running' && detail && { detail }),
+  });
 
   async function runSet(input) {
     const job = enqueue(input);

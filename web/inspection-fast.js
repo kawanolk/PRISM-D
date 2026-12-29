@@ -1,7 +1,7 @@
 // 高速検査の結果キャッシュと計測。保持するのは CPU 側の検査結果だけで、GPU の資源は持たない。
 const MB = 1024 * 1024;
 const LIMITS = { entries: 128, bytes: 96 * MB, entry: 24 * MB, latest: 256, depth: 8, array: 4096 };
-const A_ONLY = ['layers', 'measure', 'occlusion', 'mesh'];
+const A_ONLY = ['layers', 'measure', 'occlusion', 'mesh', 'vrmRules', 'vrmSprings', 'vrmClip'];
 // 描画のたびにレンダラーが書き換える値は除く。光源そのものはシーン側で照合する。
 const SKIPPED = ['_listeners', 'userData', 'uniformsNeedUpdate'];
 // sunLights と sunLightShadows は three r187 の値。独自の uniform を巻き込まないよう完全一致にする。

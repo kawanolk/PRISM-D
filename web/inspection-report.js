@@ -8,6 +8,7 @@ const KINDS = {
   compare: '新旧比較', three: '三面比較(資料・旧・新)', layers: '材質レイヤー', measure: '隙間計測',
   silhouette: '輪郭比較', occlusion: '隠れ検査', collision: '貫通検査', surface: '表面検査',
   mesh: 'メッシュ検査', vertices: '頂点比較', lines: '線の検査',
+  vrmRules: 'VRMの決まり', vrmSprings: 'VRMの揺れの安定', vrmClip: 'VRMの突き抜け',
 };
 const FIELDS = {
   kind: '検査種別', label: '名称', target: '対象部品(A)', other: '相手部品(A内)', targetB: '対象部品(B)',
@@ -15,6 +16,7 @@ const FIELDS = {
   light: '照明', axis: '計測軸', roi: '検査範囲 ROI(px)', threshold: 'しきい値', toleranceMm: '許容差(mm)',
   samples: 'サンプル数', textureSize: 'テクスチャサイズ(px)', alignment: '位置合わせ', pointsA: '基準点(A)',
   pointsB: '基準点(B)', cvMode: '画像解析モード', useB: 'モデルBの使用', selfOnly: '自己貫通のみ',
+  config: 'VRMの検査の設定',
 };
 const STYLE = `
 @page { size: A4 landscape; margin: 11mm; }
@@ -132,6 +134,10 @@ function conditionRows(step) {
       value = `ヨー ${formatValue(value.yaw)}° / ピッチ ${formatValue(value.pitch)}° / 注視点 [${focus}] / 表示幅 ${formatValue(value.span)}`;
     }
     if (key === 'roi' && Array.isArray(value)) value = `x, y, 幅, 高さ = ${value.map(formatValue).join(', ')}`;
+    if (key === 'config' && isObject(value)) {
+      const text = JSON.stringify(value);
+      value = text.length > 1500 ? `${text.slice(0, 1500)}…(全文は生データ)` : text;
+    }
     return [FIELDS[key] ?? key, formatValue(value)];
   });
 }
@@ -165,6 +171,8 @@ function reportHtml(report, compact = false) {
   const models = [['A(現行・試作)', a], ['B(旧版・基準)', b]].map(([slot, model]) => (
     [slot, model?.name ?? '未使用', model?.id, model?.digest]));
   const kinds = [...new Set(report.steps.map(({ step }) => KINDS[step?.kind] ?? step?.kind ?? '不明'))];
+  const vrmNote = report.steps.some(({ step }) => String(step?.kind).startsWith('vrm'))
+    ? 'VRMの工程の「判定」は、工程の設定に書いた基準に当てはめた結果です。' : '';
   const imageCount = report.steps.reduce((sum, step) => sum + list(step.images).length, 0);
   const summary = report.steps.map((result, i) => [
     i + 1, stepTitle(result.step), KINDS[result.step?.kind] ?? result.step?.kind,
@@ -178,7 +186,7 @@ function reportHtml(report, compact = false) {
 <header><h1>${escapeHtml(report.name || '検査レポート')}</h1>
 <p>作成日時: ${escapeHtml(created)} / レポートID: <code>${escapeHtml(report.id)}</code></p>
 <p>検査範囲: ${report.steps.length}件・画像${imageCount}枚(${escapeHtml(kinds.join('、') || 'なし')})</p>
-<p class="note">このレポートは確認作業の補助資料です。合否や承認を示すものではありません。記載した角度・範囲・条件以外は検査していません。</p></header>
+<p class="note">このレポートは確認作業の補助資料です。合否や承認を示すものではありません。記載した角度・範囲・条件以外は検査していません。${vrmNote}</p></header>
 <section><h2>対象モデル</h2>${table(['区分', '名称', 'モデルID', 'ダイジェスト'], models)}</section>
 <section><h2>検査一覧</h2>${table(['番号', '名称', '種別', '対象', '画像数', '警告数'], summary)}</section>
 ${report.steps.map((result, i) => stepHtml(result, i, compact)).join('\n')}

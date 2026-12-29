@@ -11,7 +11,7 @@ const REASONS = {
   renderer: '描画環境を確認できない', state: '状態を確認できない', hash: '照合値を計算できない',
   bypass: '全件の再検査のため再利用なし',
 };
-const MODES = { color: '通常', clay: '無地', wire: 'ワイヤー', albedo: '塗りのみ', grid: '格子', mask: 'マスク' };
+const MODES = { color: '通常', clay: '無地', wire: 'ワイヤー', albedo: '塗りのみ', grid: '格子', mask: 'マスク', normal: '法線マップ', relief: '凹凸だけ' };
 const DEFAULT_LAYERS = ['color', 'clay', 'albedo', 'grid'];
 const LIGHTS = { normal: '通常光', bright: '強い光', weak: '弱い光', left: '左から', right: '右から' };
 const CV_MODES = {
@@ -43,6 +43,7 @@ const FIELDS = {
   },
   pointsA: { group: 'align', label: 'Aの点（2〜3点、1行に x, y）', type: 'points' },
   pointsB: { group: 'align', label: '比較相手の点（同じ順）', type: 'points' },
+  config: { group: 'rule', label: '検査の設定（JSON）', type: 'json' },
 };
 const GROUPS = { target: '対象', look: '表示', rule: '判定条件', align: '位置合わせと解析' };
 const ALIGN = ['cvMode', 'alignment', 'pointsA', 'pointsB'];
@@ -67,6 +68,9 @@ const KINDS = {
   mesh: { label: 'メッシュ構造', fields: ['target', 'material'] },
   vertices: { label: '頂点と対称性', fields: ['target', 'targetB', 'material', 'useB', 'toleranceMm'] },
   lines: { label: '線の途切れ', fields: ['target', 'targetB', 'material', 'mode', 'light', 'useB', 'threshold', 'roi'] },
+  vrmRules: { label: 'VRM：決まり', fields: ['config'], vrm: true },
+  vrmSprings: { label: 'VRM：揺れの安定', fields: ['config'], vrm: true },
+  vrmClip: { label: 'VRM：突き抜け・見えてはいけない部品', fields: ['config'], vrm: true, needsConfig: true },
 };
 const VIEW = {
   yaw: { label: '左右の角度（°）' },
@@ -197,7 +201,8 @@ function numberError(value, spec) {
 }
 
 function fieldsOf(step) {
-  return [...KINDS[step.kind].fields, 'size'].filter((key) => {
+  const kind = KINDS[step.kind];
+  return [...kind.fields, ...(kind.vrm ? [] : ['size'])].filter((key) => {
     if (key.startsWith('points')) return step.alignment === 'points';
     if (key === 'other') return !(step.kind === 'collision' && step.selfOnly);
     return true;
@@ -219,6 +224,7 @@ function sanitizeStep(raw) {
     modes: (v) => Array.isArray(v) && v.every((mode) => Object.hasOwn(MODES, mode)),
     vector: (v, f) => vector(v, f.parts.length),
     points: (v) => typeof v === 'string' || pairs(v),
+    json: (v) => typeof v === 'string' || (typeof v === 'object' && !Array.isArray(v)),
   };
   if (typeof raw.label === 'string') out.label = raw.label.slice(0, 100);
   for (const [key, field] of Object.entries(FIELDS)) {
@@ -255,7 +261,7 @@ function cleanStep(step) {
     const value = typeof step[key] === 'string' ? step[key].trim() : step[key];
     if (value !== undefined && value !== '') out[key] = clone(value);
   }
-  if (step.view) out.view = clone(step.view);
+  if (step.view && !KINDS[step.kind].vrm) out.view = clone(step.view);
   return out;
 }
 
@@ -309,6 +315,10 @@ function validateStep(step, hasReference, parts) {
     else if (x < 0 || y < 0 || w <= 0 || height <= 0 || x + w > size || y + height > size) {
       errors.roi = `${size}×${size}pxの画像内に収めてください`;
     }
+  }
+  if (keys.includes('config')) {
+    if (typeof step.config === 'string') errors.config = 'JSONとして読み取れません';
+    else if (!step.config && KINDS[step.kind].needsConfig) errors.config = '部品（parts）と調べ方（checks）を書いてください';
   }
   if (keys.includes('pointsA')) {
     for (const key of ['pointsA', 'pointsB']) {
@@ -549,6 +559,22 @@ export function openDesk(api, projectKey) {
       area.addEventListener('input', () => setField(key, parsePoints(area.value)));
       return wrap(key, field.label, area);
     }
+    if (field.type === 'json') {
+      const text = typeof value === 'string' ? value : value ? JSON.stringify(value, null, 2) : '';
+      const area = h('textarea', {
+        'data-field': key, rows: 16, spellcheck: 'false', value: text,
+        placeholder: KINDS[step.kind].needsConfig ? '{ "parts": { … }, "checks": [ … ] }' : '空欄なら標準の条件で調べます',
+      });
+      area.addEventListener('input', () => {
+        let next = area.value.trim() || undefined;
+        try {
+          const parsed = next && JSON.parse(next);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) next = parsed;
+        } catch { /* 書きかけの間は文字のまま持ち、画面に知らせる。 */ }
+        setField(key, next);
+      });
+      return wrap(key, field.label, area, true);
+    }
     const checkbox = (props2, text, apply) => {
       const box = h('input', { type: 'checkbox', 'data-field': key, ...props2 });
       box.addEventListener('change', () => apply(box));
@@ -584,7 +610,7 @@ export function openDesk(api, projectKey) {
         wrap('kind', '種類', selectInput('kind', kinds, step.kind, (v) => setField('kind', v, true)), true),
         wrap('label', '工程名', textInput('label', step.label, (text) => setField('label', text || undefined),
           { maxlength: 100, placeholder: KINDS[step.kind].label }), true)),
-      groups.shift(), section('視点', ...view), ...groups,
+      ...(KINDS[step.kind].vrm ? groups : [groups.shift(), section('視点', ...view), ...groups]),
     );
   }
 
@@ -785,7 +811,7 @@ export function openDesk(api, projectKey) {
         part('progress').value = result.done || 0;
         if (['completed', 'cancelled', 'failed'].includes(result.state)) return result;
         const label = own.stop ? '中止しています' : result.state === 'queued' ? '開始を待っています' : '検査中';
-        say(`${label}（${result.done || 0} / ${result.total || 0}）`);
+        say(`${label}（${result.done || 0} / ${result.total || 0}）${result.detail ? `　${result.detail}` : ''}`);
       }
       await sleep(400);
     }

@@ -377,7 +377,7 @@ fn mime(path: &str) -> &'static str {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
-        "glb" => "model/gltf-binary",
+        "glb" | "vrm" => "model/gltf-binary",
         _ => "application/octet-stream",
     }
 }
