@@ -64,13 +64,22 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 
 画面から保存した検査セットに参照画像は含まれません。読み込んだ後に選び直してください。
 
+## 表示と元データの連携
+
+[AI 操作ガイド](AI-WORKFLOW.md) に28個のMCPツールを使う流れ、[制作データ連携](BRIDGE.md) に Blender・Angelo での座標照合手順を示しています。既存の検査は A/B を対象にします。表示・束の選択・キャプチャーは A〜F で利用できます。
+
+各モデルの表示を操作する JavaScript メソッドは `listBundles`、`selectParts`、`getSelectedParts`、`setDisplay`、`captureView` です。全体の配置と比較には `getLayout`、`setLayout`、`getMemory`、`compareChanges` を使用できます。赤ペン編集中は `getLiveEdges` が未保存の辺指定を返します。
+
 ## JavaScript API
+
+Windows では [デスクトップ版と MCP の使い方](DESKTOP.md) の `--mcp` または `--api` からも、起動中の画面と同じ検査機能を利用できます。
 
 `window.PRISMD` のメソッドはすべて非同期で、JSONオブジェクトを1つ受け取ります。関数、ファイルパス、外部URLは渡せません。画像は `data:image/png;base64,...` またはJPEGのデータURLで渡します。
 
 | メソッド | 引数 | 戻り値 |
 | --- | --- | --- |
 | `listModels` | `{}` | `[{id, name}]` |
+| `proposeLibrary` | `{method?, request?}` | `{method, rows, future, prompt}` |
 | `loadModel` | `{slot, id}` | 指定した枠に一覧のモデルを読み込む |
 | `listParts` | `{slot}` | `[{id, name, materials}]` |
 | `getCamera` | `{}` | `{yaw, pitch, focus, span}` |
@@ -92,6 +101,17 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 - `fast: true` で高速検査を行います。省略時は `false` です。変更パーツによる絞り込みは画面だけの機能なので、APIでは必要な工程だけを `steps` に渡してください。
 - `clearCache: true` で、検査の開始時に高速検査のキャッシュを消去します。
 - `loadModel` は、その枠に表示中のモデルを置き換えます。指定できるのは `listModels` が返すIDだけです。
+
+### AI に渡すライブラリ構成案
+
+`proposeLibrary` は選択中の作業から、非表示を除く Models 内のファイルを対象に提案を作ります。method は名前の先頭でまとめる name（既定）か、形式別の format です。request に追加の希望を指定できます。rows は現在の相対パス from と候補 to の組です。配置を維持する場合は future に次版の保存先の例を返します。prompt が AI に渡す指示文です。ファイル変更や外部送信は行いません。
+
+```js
+const plan = await window.PRISMD.proposeLibrary({method: 'name', request: '版ごとに分けてください'})
+console.log(plan.prompt)
+```
+
+Models の下の階層にあるモデルの ID にはスラッシュ区切りの相対パスが含まれます。loadModel には listModels が返した ID をそのまま渡してください。指定した A または B が閉じていれば開きます。C 以降は手動での表示・赤ペン用です。
 
 ### すぐに結果を受け取る
 

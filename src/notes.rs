@@ -19,6 +19,7 @@ const MAX_IMAGE_TEXT: usize = 24 * 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 const MAX_PIXELS: u64 = 5_000_000;
 const MAX_COMMENT: usize = 1000;
+const MAX_PANELS: usize = 7; // A–F plus the reference drawing
 
 /// Lists or saves review notes; invalid requests answer `false` like the Python reference.
 pub fn review(base: &Path, folder: &Path, input: Value) -> anyhow::Result<Value> {
@@ -140,7 +141,7 @@ fn save(root: &Path, prefix: &str, req: &Map<String, Value>) -> anyhow::Result<V
         .get("panels")
         .and_then(Value::as_array)
         .context("panels")?;
-    if !(1..=2).contains(&panels.len())
+    if !(1..=MAX_PANELS).contains(&panels.len())
         || !panels.iter().all(|p| {
             p.get("id").is_some_and(Value::is_string) && p.get("name").is_some_and(Value::is_string)
         })

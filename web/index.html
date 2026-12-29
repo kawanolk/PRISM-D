@@ -1,16 +1,59 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,"><title>PRISM-D · モデル比較</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="review.css">
-<link rel="stylesheet" href="vision.css"><link rel="stylesheet" href="theme.css"><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script><script src="/node_modules/lucide/dist/umd/lucide.min.js"></script>
-<header><button id="menu" title="ライブラリの表示切替"><i data-lucide="panel-left"></i></button><svg width="31" height="32" viewBox="0 0 32 32"><path fill="#a592ff" d="M1 28 14 3h5L9 28zM19 11l12 17H20l-5-7z"/><path fill="#73e3d3" d="m26 1 1.5 4L32 7l-4.5 1.5L26 13l-2-4.5L20 7l4-2z"/></svg><strong>PRISM-D</strong><span class="divider"></span><b>モデル比較</b>
-<button id="switchWork" title="作業フォルダを切り替え" aria-haspopup="dialog"><i data-lucide="folder"></i><span id="currentProject">標準ライブラリ</span><i data-lucide="chevron-down"></i></button>
-<div class="push"></div><button id="newWork" title="新しい作業フォルダを作成" aria-haspopup="dialog"><i data-lucide="file-plus-2"></i>新規作業</button><button id="localModels" aria-pressed="false" title="Models フォルダを更新順で表示します。GLB・FBX・VRM は自動で反映されます"><i data-lucide="folder-sync"></i>ローカル<span id="localState" role="status">自動同期</span></button><button id="open"><i data-lucide="folder-open"></i>モデルを開く</button><input type="file" multiple accept=".glb,.fbx" hidden id="file"><button id="exit" title="アプリを終了"><i data-lucide="power"></i></button></header>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cpath%20fill%3D%22%233557cc%22%20d%3D%22M2%2023%2016%201l14%2022-14%208z%22%2F%3E%3Cpath%20fill%3D%22%239cb8ff%22%20d%3D%22M16%201v17L2%2023z%22%2F%3E%3Cpath%20fill%3D%22%235985f6%22%20d%3D%22M16%201v17l14%205z%22%2F%3E%3C%2Fsvg%3E"><title>PRISM-D · モデル比較</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="review.css">
+<link rel="stylesheet" href="vision.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="proposal.css"><link rel="stylesheet" href="popout.css"><link rel="stylesheet" href="layout.css"><link rel="stylesheet" href="mesh-display.css"><link rel="stylesheet" href="model-diff.css"><link rel="stylesheet" href="rubric.css"><link rel="stylesheet" href="theme.css"><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script><script src="/node_modules/lucide/dist/umd/lucide.min.js"></script>
+<header>
+<button id="menu" title="ライブラリの表示切替" aria-label="ライブラリの表示切替" aria-controls="library"><i data-lucide="panel-left"></i></button>
+<svg class="prism" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path fill="#3557cc" d="M2 23 16 1l14 22-14 8z"/><path fill="#9cb8ff" d="M16 1v17L2 23z"/><path fill="#5985f6" d="M16 1v17l14 5z"/></svg>
+<strong>PRISM-D</strong>
+<div class="push"></div>
+<button id="reviewCriteria" aria-haspopup="dialog" aria-label="AI 検査基準" title="AI 検査と採点基準"><i data-lucide="clipboard-check"></i><span>AI 検査基準</span></button>
+<button id="aiConnect" aria-haspopup="dialog" aria-label="AI 接続" hidden><i data-lucide="plug"></i><span>AI 接続</span></button>
+<button id="memoryInfo" aria-label="メモリ使用量の目安" title="表示用メモリと共有量"><i data-lucide="memory-stick"></i></button>
+<span id="localState" role="status">自動同期</span>
+<button id="open"><i data-lucide="import"></i>モデルを開く</button><input type="file" multiple accept=".glb,.fbx,.vrm" hidden id="file">
+<button id="exit" title="アプリを終了" aria-label="アプリを終了"><i data-lucide="power"></i></button>
+</header>
+<dialog id="rubric" aria-labelledby="rubricTitle">
+ <div class="rubricTop">
+  <h3 id="rubricTitle"><i data-lucide="clipboard-check"></i>AI 検査と採点基準</h3>
+  <button id="rubricClose" aria-label="閉じる"><i data-lucide="x"></i></button>
+ </div>
+ <div id="rubricBody" tabindex="0">
+  <div id="rubricProfiles" role="group" aria-label="採点方式"></div>
+  <ul id="rubricItems"></ul>
+  <p id="rubricGuide"></p>
+  <div class="rubricPass">
+   <h4>合格条件</h4>
+   <strong id="rubricThreshold"></strong>
+   <p id="rubricRules"></p>
+  </div>
+  <h4>AI が確認すること</h4>
+  <dl id="rubricChecks"></dl>
+  <h4>検査報告</h4>
+  <p id="rubricReport"></p>
+  <details id="rubricHistory">
+   <summary></summary>
+   <p></p>
+   <dl></dl>
+  </details>
+ </div>
+ <div class="rubricBottom">
+  <span id="rubricStatus" role="status"></span>
+  <button class="workPrimary" id="rubricCopy"><i data-lucide="copy"></i>AI への指示をコピー</button>
+ </div>
+</dialog>
 <dialog class="workDialog" id="freshDialog" aria-labelledby="freshTitle">
  <form id="freshForm">
   <h3 id="freshTitle"><i data-lucide="folder-plus"></i>新しい作業フォルダ</h3>
   <label for="projectName">作業名</label>
   <input id="projectName" maxlength="48" required autocomplete="off" autofocus aria-describedby="folderPreview freshError">
+  <div id="parentControls" class="folderPicker" hidden>
+   <span class="workCaption">保存先</span>
+   <button type="button" id="resetParent" hidden>標準に戻す</button>
+   <button type="button" id="pickParent"><i data-lucide="folder-open"></i>保存先を選ぶ</button>
+  </div>
   <div class="workPath" id="folderPreview"></div>
-  <p>モデル、設定画、採用記録、比較、赤ペン履歴をこのフォルダに保存します。今までの保存内容は残ります。</p>
+  <p>モデル、設定画、比較、赤ペン履歴をこのフォルダに保存します。今までの保存内容は残ります。</p>
   <p id="freshTemporary" hidden>一時表示中のモデルと設定画は閉じます。元ファイルは変更しません。</p>
   <div class="workError" id="freshError" role="alert"></div>
   <div class="workActions"><button type="button" id="cancelFresh">キャンセル</button><button id="freshConfirm" class="workPrimary" type="submit">作成して始める</button></div>
@@ -22,28 +65,68 @@
   <div class="workPath" id="folderPath"></div>
   <div class="workLinks"><button id="openFolder" hidden><i data-lucide="folder-open"></i>フォルダを開く</button><button id="copyFolder">パスをコピー</button></div>
  </div>
+ <button id="pickWork" class="pickWork" hidden><i data-lucide="folder-input"></i>任意のフォルダを指定</button>
  <div id="folderError" class="workError" role="alert"></div>
  <p id="folderTemporary" hidden>作業を切り替えると一時表示中のモデルと設定画は閉じます。元ファイルは変更しません。</p>
  <div class="workCaption">作業を切り替え</div>
  <div id="projectList"></div>
  <div class="workActions"><button id="closeFolder">閉じる</button><button id="folderNew" class="workPrimary">新規作業</button></div>
 </dialog>
-<main><aside><h3>ライブラリ <small id="count" role="status"></small><button id="hiddenModels" title="手動で非表示にした項目を確認・復元" aria-pressed="false"><i data-lucide="eye-off"></i>非表示 <span id="hiddenCount">0</span></button></h3><label><i data-lucide="search"></i><input id="search" type="search" placeholder="名前・版・IDで検索" aria-label="表示中の一覧を検索"></label>
-<nav aria-label="ライブラリの種類">
- <button data-filter="3d">3D</button>
- <button data-filter="adopted">採用済み <span id="adoptCount">0</span></button>
- <button data-filter="all" class="on">すべて</button><button data-filter="fav" title="お気に入り" aria-label="お気に入り"><i data-lucide="star"></i></button>
+<dialog id="attachDialog" class="workDialog" aria-labelledby="attachTitle">
+ <h3 id="attachTitle"><i data-lucide="folder-open"></i>作業フォルダを開く</h3>
+ <div class="workPath" id="attachPath"></div>
+ <label id="directChoice"><input type="checkbox" id="directModels">このフォルダ直下と下位のモデルをそのまま使う</label>
+ <p id="attachDetails"></p>
+ <div id="attachError" class="workError" role="alert"></div>
+ <div class="workActions"><button id="attachCancel">キャンセル</button><button id="attachConfirm" class="workPrimary">開く</button></div>
+</dialog>
+<main>
+<aside id="library" aria-label="ライブラリ">
+<div class="workspaceTools">
+ <button id="switchWork" title="作業フォルダを切り替え" aria-haspopup="dialog"><i data-lucide="folder-open"></i><span id="currentProject">標準ライブラリ</span><i data-lucide="chevron-down"></i></button>
+ <button id="newWork" title="新しい作業フォルダを作成" aria-label="新規作業" aria-haspopup="dialog"><i data-lucide="folder-plus"></i></button>
+</div>
+<h3>ライブラリ <small id="count" role="status"></small>
+ <button id="proposal" aria-haspopup="dialog" title="フォルダ構成を提案し、AIへの指示文を作成"><i data-lucide="folder-tree"></i>AI構成案</button>
+</h3>
+<label><i data-lucide="search"></i><input id="search" type="search" placeholder="モデル名・フォルダ・タグで検索" aria-label="ライブラリを検索"></label>
+<nav aria-label="ライブラリの絞り込み">
+ <button data-filter="all" class="on"><i data-lucide="boxes"></i>すべて</button>
+ <button id="onlyModels" data-filter="3d" hidden>3D</button>
+ <button data-filter="fav" title="お気に入り"><i data-lucide="star"></i>お気に入り</button>
+ <button id="hiddenModels" title="非表示にした項目を確認・復元" aria-pressed="false"><i data-lucide="eye-off"></i>非表示 <span id="hiddenCount">0</span></button>
 </nav>
-<div id="organize"><select id="group" aria-label="分類で絞り込み"></select><button id="editGroups" title="複数選んで、非表示や分類を変更">複数選択</button></div>
+<div id="libraryTools">
+ <button id="localModels" aria-pressed="false" title="Models のファイルを更新順に表示"><i data-lucide="arrow-down-wide-narrow"></i>更新順</button>
+ <button id="organizeToggle" aria-expanded="false" aria-controls="organize"><i data-lucide="list-filter"></i>分類</button>
+ <button id="editGroups" title="複数選んで、非表示や分類を変更">複数選択</button>
+</div>
+<div id="organize" hidden>
+ <select id="group" aria-label="分類で絞り込み"></select>
+ <select id="tagFilter" aria-label="タグで絞り込み"></select>
+</div>
 <div id="bulk" hidden><button id="selectRows">全選択</button><button id="hideRows" disabled>非表示にする</button><button id="assign" disabled>分類する</button></div>
-<div id="quality"><span id="qualityState">表示：通常品質</span><button id="previewToggle" aria-haspopup="dialog" title="GLB の大きなテクスチャを縮小して表示する一時的なモードに切り替えます">軽量プレビュー</button></div>
-<div id="list"></div></aside>
+<div id="list"></div>
+<div id="quality"><i data-lucide="gauge"></i><span id="qualityState">通常品質</span><button id="previewToggle" aria-haspopup="dialog" title="GLB の大きなテクスチャを縮小して表示する一時的なモードに切り替えます">軽量プレビュー</button></div>
+</aside>
 <dialog class="workDialog" id="previewDialog" aria-labelledby="previewTitle">
  <h3 id="previewTitle">軽量プレビューで開きますか？</h3>
- <p id="previewText">GLB に埋め込まれた PNG・JPEG を長辺 1536 px 以内に縮小して表示します。細部の質感は通常品質と異なります。形状とファイルは変わりません。CV・検証・採用・比較の保存は使えません。</p>
- <p>画面を読み込み直します。視点、修正の B の表示、保存していない CV・検証の結果は消えます。必要な結果は先に保存してください。</p>
+ <p id="previewText">GLB に埋め込まれた PNG・JPEG を長辺 1536 px 以内に縮小して表示します。細部の質感は通常品質と異なります。形状とファイルは変わりません。CV・検証・比較の保存は使えません。</p>
+ <p>画面を読み込み直します。保存していない CV・検証の結果は消えます。必要な結果は先に保存してください。</p>
  <p id="previewTemporary" hidden>一時表示中のモデルと設定画は閉じます。元ファイルは変更しません。</p>
  <div class="workActions"><button type="button" id="previewCancel">キャンセル</button><button type="button" id="previewConfirm" class="workPrimary">軽量で開く</button></div>
+</dialog>
+<dialog id="tagDialog" class="workDialog" aria-labelledby="tagTitle">
+ <form id="tagForm">
+  <h3 id="tagTitle"><i data-lucide="tags"></i>タグを編集</h3>
+  <div id="tagModel" class="workPath"></div>
+  <label for="tagInput">タグ名</label>
+  <input id="tagInput" autocomplete="off" placeholder="例　初稿、前髪、要修正" aria-describedby="tagHint">
+  <small id="tagHint">「、」かカンマで区切って16個まで。空欄で保存するとすべて外れます。</small>
+  <div id="tagOptions"></div>
+  <div class="workError" id="tagError" role="alert"></div>
+  <div class="workActions"><button type="button" id="tagCancel">キャンセル</button><button class="workPrimary" id="tagSave">保存</button></div>
+ </form>
 </dialog>
 <dialog id="groupDialog">
 <form id="groupForm">
@@ -53,11 +136,30 @@
 <p>この端末のアプリに保存します。モデル本体は変更されません。</p>
 <div><button type="button" id="cancelGroup">キャンセル</button><button id="commitGroup">保存</button></div>
 </form></dialog>
-<article><div id="bar"><div class="group"><button id="double" class="on"><i data-lucide="columns-2"></i>設定画</button><button id="repairMode" title="AとBに別々の3Dモデルを表示"><i data-lucide="git-compare"></i>修正</button><button id="single"><i data-lucide="square"></i>単体</button></div><button id="swap" title="左右を入れ替え"><i data-lucide="arrow-left-right"></i></button><div class="push"></div><button id="redPen" title="今の表示に赤ペンで修正箇所を描く"><i data-lucide="pen-line"></i>赤ペン</button><button id="noteHistory" title="赤ペンの履歴" aria-label="赤ペンの履歴"><i data-lucide="history"></i></button><button id="save" title="AとBのIDをSelection.jsonに保存"><i data-lucide="bookmark"></i>比較を保存</button><button id="link" class="on" title="カメラ連動"><i data-lucide="link-2"></i>カメラ連動</button><button id="spin" title="自動回転"><i data-lucide="rotate-3d"></i></button><button id="reset" title="視点を正面に戻す"><i data-lucide="scan"></i></button></div>
-<div id="views"></div><footer><span><i data-lucide="mouse"></i>ドラッグで回転　右ドラッグで移動　ホイールで拡大</span>
-<div class="push"></div><div id="angles" class="group"><button>正面</button><button>左</button><button>右</button><button>背面</button><button>上</button></div></footer></article></main><div id="toast" hidden></div>
-<dialog id="adoptDialog">
-<h3 id="adoptTitle"></h3><p id="adoptText"></p>
-<div class="actions"><button id="adoptCancel">キャンセル</button><button id="adoptConfirm"></button></div>
-</dialog>
+<article>
+ <div id="bar">
+  <div id="viewSwitches" class="group" role="group" aria-label="画面の開閉">
+   <button id="toggleA" aria-controls="viewA" aria-pressed="true">A</button>
+   <button id="repairMode" aria-controls="viewB" aria-pressed="false">B</button>
+   <button id="addView" aria-label="モデル画面を追加" title="C を追加"><i data-lucide="plus"></i></button>
+   <button id="double" aria-controls="viewArt" aria-pressed="true"><i data-lucide="image"></i>設定画</button>
+  </div>
+  <div class="push"></div>
+  <div class="tools" role="group" aria-label="検証と記録">
+   <button id="redPen" title="赤ペンで修正箇所を描く"><i data-lucide="pen-line"></i>赤ペン</button>
+   <button id="noteHistory" title="赤ペンの履歴" aria-label="赤ペンの履歴"><i data-lucide="history"></i></button>
+   <button id="save" title="A と B を Selection.json に保存" aria-label="比較を保存"><i data-lucide="bookmark"></i><span>比較を保存</span></button>
+  </div>
+ </div>
+ <div id="views"><div id="closedViews" hidden><i data-lucide="panels-left-right"></i>上のボタンから表示する画面を選んでください</div></div>
+ <footer>
+  <div class="tools" role="group" aria-label="比較操作">
+   <button id="swap" title="A と B を入れ替え" aria-label="A と B を入れ替え"><i data-lucide="arrow-left-right"></i></button>
+   <button id="link" class="on" title="カメラ連動" aria-label="カメラ連動" aria-pressed="true"><i data-lucide="link-2"></i><span>カメラ連動</span></button>
+   <button id="spin" title="自動回転" aria-label="自動回転" aria-pressed="false"><i data-lucide="rotate-3d"></i></button>
+   <button id="reset" title="視点を正面に戻す" aria-label="視点を正面に戻す"><i data-lucide="scan"></i></button>
+  </div>
+  <div id="angles" class="group" role="group" aria-label="視点と設定画"></div>
+ </footer>
+</article></main><div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script></html>

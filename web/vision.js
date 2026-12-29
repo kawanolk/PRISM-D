@@ -102,6 +102,7 @@ const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve))
 
 function sourceOf(panel) {
   if (!panel || panel.el.hidden) return null
+  if (panel.current === 8 && panel.display?.uv?.canvas) return panel.display.uv.canvas
   const image = panel.stage.querySelector('img')
   if (image) return image.complete && image.naturalWidth ? image : null
   const canvas = panel.root && panel.r?.domElement

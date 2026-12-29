@@ -1,16 +1,48 @@
 // The selected folder belongs to this tab. All reads and writes explicitly
 // carry its ID so changing folders in another window cannot redirect a save.
 const current='astraCurrentProject'
-export const project=sessionStorage.getItem(current)??localStorage.getItem(current)??''
+export const project=sessionStorage.getItem(current)??window.__prismConnection?.lastProject??localStorage.getItem(current)??''
 sessionStorage.setItem(current,project)
 // The standalone Rust server marks its pages. Its root library persists
 // imports like a named project.
 export const rust=document.querySelector('meta[name="astra-runtime"]')?.content==='rust'
 export const persistent=!!project||rust
-export let basePath='',switching=false
+export let basePath='',switching=false,directModels=false
+let externalPath=''
+const nativePicker=!!(window.__prismConnection&&window.ipc?.postMessage)
+let folderRequest
+if(nativePicker)Object.defineProperty(window,'__prismFolderReply',{value:response=>{
+ if(!folderRequest||response.id!==folderRequest.id)return
+ const pending=folderRequest
+ folderRequest=null
+ if(response.error)pending.reject(Error(response.error))
+ else pending.resolve(response.value)
+}})
+export function workspaceDialog(action,params={}){
+ if(folderRequest)return Promise.reject(Error('フォルダの選択を完了してください。'))
+ return new Promise((resolve,reject)=>{
+  const id=crypto.randomUUID()
+  folderRequest={resolve,reject,id}
+  try{window.ipc.postMessage(JSON.stringify({event:'workspace',id,action,...params}))}
+  catch(e){folderRequest=null;reject(e)}
+ })
+}
+function joinFolder(folder,rel){
+ const sep=folder.includes('\\')?'\\':'/'
+ return folder.replace(/[\\/]+$/,'')+sep+rel.replaceAll('/',sep)
+}
 export function localPath(rel){
- const sep=basePath.includes('\\')?'\\':'/'
- return basePath.replace(/[\\/]+$/,'')+sep+rel.replaceAll('/',sep)
+ const prefix='Work/'+project+'/'
+ if(externalPath&&rel.startsWith(prefix)){
+  const path=rel.slice(prefix.length)
+  return joinFolder(externalPath,directModels&&path.startsWith('Models/')?path.slice(7):path)
+ }
+ if(directModels&&project&&rel.startsWith('Projects/')){
+  const parts=rel.split('/')
+  if(parts[2]==='Models')parts.splice(2,1)
+  return joinFolder(basePath,parts.join('/'))
+ }
+ return joinFolder(basePath,rel)
 }
 export const pref=key=>project?'astra:'+project+':'+key:key
 export const host=location.hostname==='astra.local'&&window.chrome?.webview
@@ -47,6 +79,7 @@ export async function api(cmd,input=null,file=null){
   if(file){
    options.headers['X-Astra-File']=encodeURIComponent(file.name)
    options.headers['X-Astra-Model']=encodeURIComponent(input.model)
+   if(input.model)options.headers['X-Astra-View']=input.view||'front'
    options.body=file
   }else if(input!==null){
    options.headers['Content-Type']='application/json'
@@ -58,14 +91,15 @@ export async function api(cmd,input=null,file=null){
  return result.json()
 }
 
-export async function importFile(file,model=''){
- const result=await api('import',{model},file)
+export async function importFile(file,model='',view='front'){
+ const result=await api('import',{model,view},file)
  if(!result?.name)throw Error(result?.error||'コピーに失敗しました。ファイル名と空き容量を確認してください。')
  return result.name
 }
 
-function switchTo(id){
+async function switchTo(id){
  switching=true
+ await window.__prismFlush?.()
  localStorage.setItem(current,id)
  sessionStorage.setItem(current,id)
  location.reload()
@@ -74,8 +108,9 @@ function switchTo(id){
 // The lightweight preview is a property of the page address. Every model on a
 // page therefore has the same quality, and a plain start is always full quality.
 export const lite=new URLSearchParams(location.search).get('preview')==='1'
-export function switchQuality(){
+export async function switchQuality(){
  switching=true
+ await window.__prismFlush?.()
  const url=new URL(location.href)
  if(lite)url.searchParams.delete('preview')
  else url.searchParams.set('preview','1')
@@ -93,7 +128,52 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
  const fresh=$('#freshDialog'),field=$('#projectName'),create=$('#freshConfirm')
  const dialog=$('#folderDialog'),list=$('#projectList'),error=$('#folderError')
  const name=$('#currentProject'),path=$('#folderPath'),status=$('#freshError')
- let unavailable=false
+ let unavailable=false,parent=null,selected=null
+ const attach=$('#attachDialog'),direct=$('#directModels')
+ $('#parentControls').hidden=$('#pickWork').hidden=!nativePicker
+ $('#pickParent').onclick=async()=>{
+  if(!allowed())return
+  try{
+   const picked=await workspaceDialog('pick',{parent:true})
+   if(!picked||!fresh.open)return
+   parent=picked
+   $('#resetParent').hidden=false
+   field.oninput()
+  }catch(e){status.textContent=e.message}
+ }
+ $('#resetParent').onclick=()=>{parent=null;$('#resetParent').hidden=true;field.oninput()}
+ $('#pickWork').onclick=async()=>{
+  if(!allowed())return
+  try{
+   const picked=await workspaceDialog('pick',{parent:false})
+   if(!picked||!dialog.open)return
+   selected=picked
+   $('#attachPath').textContent=picked.path
+   $('#attachError').textContent=''
+   $('#directChoice').hidden=!!(picked.hasProject||picked.hasModels)
+   direct.checked=!$('#directChoice').hidden&&picked.hasContents
+   direct.onchange()
+   attach.showModal()
+  }catch(e){error.textContent=e.message}
+ }
+ direct.onchange=()=>{
+  $('#attachDetails').textContent=selected.hasProject?'保存済みの作業設定で開きます。':
+   (direct.checked?'既存のモデルは移動せず、この場所をライブラリにします。':'この場所の Models フォルダをライブラリにします。')+
+   ' 作業情報、設定画、赤ペンの保存に必要なファイルとフォルダを作成します。'
+ }
+ $('#attachCancel').onclick=()=>attach.close()
+ attach.oncancel=e=>{if($('#attachConfirm').disabled)e.preventDefault()}
+ $('#attachConfirm').onclick=async()=>{
+  if(!selected||!allowed())return
+  $('#attachConfirm').disabled=$('#attachCancel').disabled=true
+  try{
+   const result=await workspaceDialog('attach',{token:selected.token,direct:direct.checked})
+   if(typeof result?.id!=='string')throw Error(result?.error||'フォルダを開けませんでした。')
+   if(result.id===project&&!unavailable){attach.close();dialog.close();return}
+   switchTo(result.id)
+  }catch(e){$('#attachError').textContent=e.message}
+  finally{$('#attachConfirm').disabled=$('#attachCancel').disabled=false}
+ }
  const allowed=()=>{
   if(unavailable||canSwitch())return true
   toast('保存や取り込みが終わってから作業を切り替えてください')
@@ -101,6 +181,8 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
  }
  function showNew(){
   if(!allowed())return
+  parent=null
+  $('#resetParent').hidden=true
   field.value=suggestedName()
   $('#freshTemporary').hidden=!hasTemporaryFiles()
   status.textContent=''
@@ -111,7 +193,7 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
  $('#newWork').onclick=showNew
  field.oninput=()=>{
   status.textContent=''
-  $('#folderPreview').textContent=rust&&basePath?localPath('Projects/')+(field.value.trim()||'…'):'AstraViewer / Projects / '+(field.value.trim()||'…')
+  $('#folderPreview').textContent=parent?joinFolder(parent.path,field.value.trim()||'…'):rust&&basePath?localPath('Projects/')+(field.value.trim()||'…'):'AstraViewer / Projects / '+(field.value.trim()||'…')
   create.disabled=!field.value.trim()
  }
  $('#cancelFresh').onclick=()=>fresh.close()
@@ -119,20 +201,23 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
  $('#freshForm').onsubmit=async e=>{
   e.preventDefault()
   if(field.disabled||!field.value.trim())return
-  create.disabled=field.disabled=$('#cancelFresh').disabled=true
+  create.disabled=field.disabled=$('#cancelFresh').disabled=$('#pickParent').disabled=$('#resetParent').disabled=true
   status.textContent=''
   try{
-   const result=await api('workspace',{action:'create',name:field.value.trim()})
+   const result=parent?await workspaceDialog('create',{name:field.value.trim(),token:parent.token}):await api('workspace',{action:'create',name:field.value.trim()})
    if(result?.id){switchTo(result.id);return}
    status.textContent=result?.error||'フォルダを作成できません。書き込み権限と空き容量を確認してください。'
-  }catch{status.textContent='フォルダを作成できません。接続と保存先を確認してください。'}
-  create.disabled=field.disabled=$('#cancelFresh').disabled=false
+  }catch(e){status.textContent=parent?e.message:'フォルダを作成できません。接続と保存先を確認してください。'}
+  create.disabled=field.disabled=$('#cancelFresh').disabled=$('#pickParent').disabled=$('#resetParent').disabled=false
   field.focus()
  }
  function describe(info){
   name.textContent=info.name
   path.textContent=info.path
-  if(rust){
+  directModels=!!info.direct
+  externalPath=info.external?info.path:''
+  if(info.external)basePath=window.__prismConnection?.directory||info.basePath||basePath
+  else if(rust){
    const root=project?info.path.replace(/[\\/]+Projects[\\/]+[^\\/]+[\\/]*$/,''):info.path
    if(!project||root!==info.path)basePath=root
   }
@@ -151,11 +236,17 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
    const rows=await api('workspace',{action:'list'})
    if(!Array.isArray(rows))throw Error()
    list.replaceChildren()
+   if(!basePath)basePath=rows.find(row=>row.id==='')?.path||''
    for(const row of rows){
     const button=document.createElement('button')
     const label=document.createElement('span')
     label.textContent=row.name
     button.title=row.path
+    if(row.external){
+     const detail=document.createElement('small')
+     detail.textContent=row.path
+     label.append(detail)
+    }
     button.append(label)
     if(row.id===project&&!unavailable){
      button.setAttribute('aria-current','true')
@@ -195,6 +286,7 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
   try{
    const info=await api('workspace',{action:'info'})
    if(!info?.path)throw Error(info?.error||'作業フォルダを開けませんでした。')
+   if(info.external&&!window.__prismConnection)basePath=(await api('workspace',{action:'list'})).find(row=>row.id==='')?.path||''
    describe(info)
    return true
   }catch(e){

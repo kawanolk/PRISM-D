@@ -1,10 +1,11 @@
 import {Raycaster,Vector2} from 'three'
 import {rust,basePath,localPath,lite} from './project.js'
 const LITE='【軽量プレビュー】'
+const isEdge=tool=>tool==='sharp'||tool==='seam'
 
 // The drawing and its panel rectangles use pixels of the saved image. CSS
 // size and monitor DPI may change independently while the dialog is open.
-function paintStage(ctx,p,w,h){
+export function paintStage(ctx,p,w,h){
  const img=p.stage.querySelector('img')
  if(img){
   if(!img.complete||!img.naturalWidth)throw Error('画像を読み込んでから赤ペンを開いてください')
@@ -17,6 +18,14 @@ function paintStage(ctx,p,w,h){
   return {type:'image',path:img.dataset.localName||img.getAttribute('src'),label:img.alt,
           crop:[x/w,y/h,iw/w,ih/h]}
  }
+ const mode=p.buttons[p.current]?.textContent
+ const uv=p.display?.uv
+ if(uv){
+  if(uv.canvas.dataset.pending)throw Error('UV 表示の描画が終わってから赤ペンを開いてください')
+  ctx.drawImage(uv.canvas,0,0,w,h)
+  return {type:'model',mode:lite?LITE+mode:mode,
+   uvLayout:{channel:uv.channel,origin:[...uv.origin],scale:[...uv.scale]}}
+ }
  if(!p.root||p.r.domElement.hidden)throw Error('表示するモデルを選び、読み込みが終わってから赤ペンを開いてください')
  if(p.toonRig.visible)p.toonRig.quaternion.copy(p.cam.quaternion)
  p.r.render(p.scene,p.cam)
@@ -26,53 +35,67 @@ function paintStage(ctx,p,w,h){
  bg.addColorStop(.85,'#e4e7f0')
  ctx.fillStyle=bg;ctx.fillRect(0,0,1,1);ctx.restore()
  ctx.drawImage(p.r.domElement,0,0,w,h)
- const mode=p.buttons[p.current]?.textContent
  return {type:'model',mode:lite?LITE+mode:mode}
 }
 
 function snapshot(visible,title){
- const panes=visible.filter(p=>p.a)
- if(!panes.length)throw Error('モデルを開いてから赤ペンを選んでください')
- const vertical=panes.length===2&&getComputedStyle(panes[0].el.parentNode).flexDirection==='column'
+ // Use panel tops (not stage tops, which vary with the controls) to find
+ // rows. Relative positions also include panes outside the scrolled viewport.
+ const panes=visible.filter(p=>p&&!p.el.hidden&&(p.reference?p.stage.querySelector('img'):p.a)).map(p=>{
+  const {top,left}=p.el.getBoundingClientRect()
+  const {width:w,height:h}=p.stage.getBoundingClientRect()
+  return {p,top,left,w,h}
+ }).sort((a,b)=>a.top-b.top||a.left-b.left)
+ if(!panes.length)throw Error('モデルまたは設定画を開いてから赤ペンを選んでください')
+ if(panes.some(({w,h})=>w<1||h<1))throw Error('表示領域を広げてください')
  const header=34,gap=3
- const widths=panes.map(p=>p.stage.clientWidth),heights=panes.map(p=>p.stage.clientHeight+header)
- const span=values=>values.reduce((sum,v)=>sum+gap+v,-gap)
- const w=vertical?Math.max(...widths):span(widths),h=vertical?span(heights):Math.max(...heights)
- if(!w||h<=header)throw Error('表示領域を広げてください')
+ const strip=panes[0].top===panes.at(-1).top
+ const origin=Math.min(...panes.map(cell=>cell.left))
+ let w=0,h=0,y=0,lastTop=panes[0].top
+ for(const cell of panes){
+  if(cell.top!==lastTop){y=h+gap;lastTop=cell.top}
+  // Pack a single strip as before. For multiple rows keep columns aligned
+  // even if a slot is empty or the last drawing spans the entire row.
+  cell.x=strip&&w?w+gap:cell.left-origin
+  cell.y=y
+  w=Math.max(w,cell.x+cell.w)
+  h=Math.max(h,y+header+cell.h)
+ }
  const ratio=Math.min(2,3000/w,3000/h,Math.sqrt(4200000/(w*h)))
  const plate=document.createElement('canvas')
- plate.width=Math.round(w*ratio);plate.height=Math.round(h*ratio)
+ plate.width=Math.floor(w*ratio);plate.height=Math.floor(h*ratio)
+ const sx=plate.width/w,sy=plate.height/h
  const ctx=plate.getContext('2d')
- ctx.scale(ratio,ratio)
- ctx.fillStyle='#171b26';ctx.fillRect(0,0,w,h)
- let x=0,y=0
- return {plate,frames:panes.map(p=>{
-  const w=p.stage.clientWidth,h=p.stage.clientHeight
-  const rect=[x,y+header,w,h].map(v=>Math.round(v*ratio))
+ ctx.scale(sx,sy)
+ ctx.fillStyle='#e3e9fa';ctx.fillRect(0,0,w,h)
+ return {plate,frames:panes.map(({p,x,y,w,h})=>{
+  // Round the edges together so the last panel ends exactly on the PNG.
+  const left=Math.round(x*sx),top=Math.round((y+header)*sy)
+  const rect=[left,top,Math.round((x+w)*sx)-left,Math.round((y+header+h)*sy)-top]
   ctx.save()
   ctx.translate(x,y)
   ctx.beginPath();ctx.rect(0,0,w,header);ctx.clip()
-  ctx.fillStyle=p.i?'#81e6d5':'#c6b9ff'
+  ctx.fillStyle='#3557cc'
   ctx.font='bold 14px "Segoe UI", "Yu Gothic UI", sans-serif'
   ctx.fillText(p.letter,12,22)
-  ctx.fillStyle='#f0f3fc'
+  ctx.fillStyle='#34456a'
   ctx.font='13px "Yu Gothic UI", sans-serif'
   const img=p.stage.querySelector('img')
   const label=img?.alt||p.el.querySelector('.heading b').textContent
   // The saved image itself says that its textures were reduced.
-  ctx.fillText(lite&&!img?LITE+label:label,34,22);ctx.restore()
+  ctx.fillText(lite&&!img?LITE+label:label,p.reference?64:34,22);ctx.restore()
   ctx.save()
   ctx.translate(x,y+header);ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip()
   const view=paintStage(ctx,p,w,h)
   ctx.restore()
-  if(vertical)y+=h+header+gap
-  else x+=w+gap
+  if(p.reference)return {info:{letter:p.letter,id:p.artId||p.a?.id||view.path,name:img.alt,rect,...view}}
   const cam=p.cam.clone()
   const info={letter:p.letter,id:p.a.id,name:title(p.a),file:p.a.file?p.a.file.name:p.a.url,
    fileVersion:p.a.fileVersion,rect,...view,
    camera:{position:cam.position.toArray(),quaternion:cam.quaternion.toArray(),target:p.orbit.target.toArray(),
            zoom:cam.zoom,projection:cam.projectionMatrix.toArray()},matrix:p.root?.matrixWorld.toArray()}
-  return {info,cam,root:p.root,digest:p.digest}
+  const hiddenEdge=p.current===6?p.display?.hiddenEdge?.bind(p.display):undefined
+  return {info,cam,root:p.root,digest:p.digest,hiddenEdge,faceVisible:p.display?.faceVisible}
  })}
 }
 
@@ -92,12 +115,12 @@ function locate(mark,frames){
  if(!frame)return
  const {info,cam,root}=frame,[l,t,w,h]=info.rect
  const anchor={panel:info.letter,u:(x-l)/w,v:(y-t)/h}
- if(info.type==='model'&&root){
+ if(info.type==='model'&&root&&!info.uvLayout){
   const ray=new Raycaster()
   ray.setFromCamera(new Vector2(anchor.u*2-1,1-anchor.v*2),cam)
   const meshes=[]
-  root.traverseVisible(m=>{if(m.isMesh&&m.material?.visible!==false)meshes.push(m)})
-  const hit=ray.intersectObjects(meshes,false)[0]
+  root.traverseVisible(m=>{if(m.isMesh&&(frame.faceVisible?.(m)??m.material?.visible!==false))meshes.push(m)})
+  const hit=ray.intersectObjects(meshes,false).find(h=>frame.faceVisible?.(h.object,h.faceIndex)!==false)
   if(hit){
    const original=hit.object.userData.original
    anchor.surface={mesh:hit.object.name,material:(Array.isArray(original)?original[hit.face?.materialIndex]:original)?.name,
@@ -107,8 +130,22 @@ function locate(mark,frames){
  return anchor
 }
 
-function stroke(ctx,{tool,points,width}){
+function stroke(ctx,{tool,points,width,anchor},frames){
  const [x,y]=points[0],[u,v]=points.at(-1)
+ if(isEdge(tool)){
+  // Clip zoomed-in edges to the model they belong to.
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(...frames.find(f=>f.info.letter===anchor.panel).info.rect)
+  ctx.clip()
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v)
+  ctx.lineCap='round'
+  if(tool==='seam')ctx.setLineDash([width*2,width*1.5])
+  ctx.lineWidth=width+2;ctx.strokeStyle='#fff';ctx.stroke()
+  ctx.lineWidth=width;ctx.strokeStyle=tool==='seam'?'#e95a0d':'#125eff';ctx.stroke()
+  ctx.restore()
+  return
+ }
  ctx.beginPath()
  ctx.moveTo(x,y)
  if(points.length===1||tool==='pen'){
@@ -130,7 +167,7 @@ function stroke(ctx,{tool,points,width}){
  ctx.lineWidth=width;ctx.strokeStyle='#ee1635';ctx.stroke()
 }
 
-export function setupReview({$,panels,title,toast,request}){
+export function setupReview({$,panels,reference,visiblePanels,title,toast,request}){
   const redPen = $('#redPen') || document.getElementById('redPen');
   if (redPen && !document.getElementById('inspectionOpen')) {
     const inspectionButton = document.createElement('button');
@@ -165,6 +202,10 @@ export function setupReview({$,panels,title,toast,request}){
     <button data-ink="circle" aria-pressed="false"><i data-lucide="circle"></i>丸</button>
     <button data-ink="arrow" aria-pressed="false"><i data-lucide="move-up-right"></i>矢印</button>
    </div>
+   <div id="edgeTools" class="group" role="group" aria-label="辺への指示">
+    <button data-ink="sharp" aria-pressed="false" title="面をクリックして最寄りの辺にマークシャープを指示"><i data-lucide="spline"></i>シャープ</button>
+    <button data-ink="seam" aria-pressed="false" title="UV の切れ目にする辺をクリックしてシームを指示"><i data-lucide="scissors"></i>UV分割</button>
+   </div>
    <label>太さ<input id="inkWidth" type="range" min="1" max="10" value="3" aria-label="線の太さ"></label>
    <button id="inkUndo" title="元に戻す（Ctrl+Z）" aria-label="元に戻す"><i data-lucide="undo-2"></i></button>
    <button id="inkRedo" title="やり直す（Ctrl+Y）" aria-label="やり直す"><i data-lucide="redo-2"></i></button>
@@ -172,6 +213,7 @@ export function setupReview({$,panels,title,toast,request}){
    <div class="push"></div>
    <button id="inkClose" aria-label="赤ペンを閉じる" title="閉じる（Esc）"><i data-lucide="x"></i></button>
   </div>
+  <div id="edgeGuide" hidden><span>シャープ</span><span>UV分割</span>面または UV 線をクリックして辺を追加・解除。指示だけを保存します。</div>
   <div class="reviewPaper"><canvas id="ink" tabindex="0" aria-label="ドラッグして修正箇所を指定"></canvas></div>
   <div class="reviewBottom">
    <textarea id="inkComment" rows="2" maxlength="1000" placeholder="修正内容のメモ（任意）" aria-label="修正内容のメモ"></textarea>
@@ -205,17 +247,20 @@ export function setupReview({$,panels,title,toast,request}){
  const editor=$('#reviewEditor'),canvas=$('#ink'),ctx=canvas.getContext('2d'),comment=$('#inkComment')
  const status=$('#inkStatus'),save=$('#inkSave'),undo=$('#inkUndo'),redo=$('#inkRedo')
  let view,tool='pen',pointer=null,current=null,marks=[],past=[],future=[],saving=false
+ let edges,picking=false
  function buttons(){
-  undo.disabled=saving||!past.length
-  redo.disabled=saving||!future.length
-  $('#inkClear').disabled=saving||!marks.length
-  save.disabled=saving||current!=null||(!marks.length&&!comment.value.trim())
+  undo.disabled=saving||picking||!past.length
+  redo.disabled=saving||picking||!future.length
+  $('#inkClear').disabled=saving||picking||!marks.length
+  save.disabled=saving||picking||current!=null||(!marks.length&&!comment.value.trim())
   $('#inkClose').disabled=comment.disabled=saving
-  status.textContent=saving?'保存中…':marks.length?marks.length+' 件の印':'画像に直接描けます'
+  status.textContent=saving?'保存中…':picking?'辺を確認中…':marks.length?marks.length+' 件の印':isEdge(tool)?'辺を選んでください':'画像に直接描けます'
  }
  function repaint(){
   ctx.drawImage(view.plate,0,0)
-  for(const mark of marks)stroke(ctx,mark)
+  for(const mark of marks)if(mark.tool!=='seam')stroke(ctx,mark,view.frames)
+  // Keep both instructions visible when the same edge has two purposes.
+  for(const mark of marks)if(mark.tool==='seam')stroke(ctx,mark,view.frames)
   if(current)stroke(ctx,current)
   buttons()
  }
@@ -230,6 +275,9 @@ export function setupReview({$,panels,title,toast,request}){
  for(const button of tools)button.onclick=()=>{
   tool=button.dataset.ink
   for(const item of tools)item.setAttribute('aria-pressed',String(item===button))
+  $('#edgeGuide').hidden=!isEdge(tool)
+  canvas.setAttribute('aria-label',isEdge(tool)?'面または UV 線をクリックして辺を選択・解除':'ドラッグして修正箇所を指定')
+  buttons()
  }
  comment.oninput=buttons
  function point(e){
@@ -243,13 +291,33 @@ export function setupReview({$,panels,title,toast,request}){
   if(current.tool==='pen')current.points.push(pos)
   else current.points[1]=pos
  }
+ async function selectEdge(pos,kind,scale,width){
+  const snapshot=view
+  picking=true;buttons()
+  try{
+   edges??=await import('./review-edges.js')
+   if(view!==snapshot||!editor.open)return
+   const mark=edges.pickEdge(view.frames,pos,kind,scale)
+   mark.width=Math.max(2,width)
+   const index=marks.findIndex(old=>edges.sameEdge(old,mark))
+   picking=false
+   change(index<0?[...marks,mark]:marks.filter((_,i)=>i!==index))
+   const {mesh,vertices}=mark.edge
+   status.textContent=mark.anchor.panel+'　'+(mesh||'メッシュ')+'　頂点 '+vertices.join('–')+(index<0?' を追加':' を解除')
+  }catch(e){
+   picking=false;buttons()
+   status.textContent=e.message
+  }finally{picking=false}
+ }
  canvas.onpointerdown=e=>{
-  if(saving||current||e.button!==0)return
+  if(saving||picking||current||e.button!==0)return
   e.preventDefault()
   canvas.focus({preventScroll:true})
+  const scale=canvas.width/canvas.getBoundingClientRect().width
+  const width=Math.round(Number($('#inkWidth').value)*scale*10)/10
+  if(isEdge(tool))return selectEdge(point(e),tool,scale,width)
   pointer=e.pointerId;canvas.setPointerCapture(pointer)
-  const width=Number($('#inkWidth').value)*canvas.width/canvas.getBoundingClientRect().width
-  current={tool,width:Math.round(width*10)/10,points:[point(e)]}
+  current={tool,width,points:[point(e)]}
   repaint()
  }
  canvas.onpointermove=e=>{
@@ -271,10 +339,15 @@ export function setupReview({$,panels,title,toast,request}){
   if(e.pointerId===pointer){pointer=null;current=null;repaint()}
  }
  $('#redPen').onclick=()=>{
-  try{view=snapshot(panels.filter(p=>!p.el.hidden),title)}
+  try{
+   const visible=visiblePanels?visiblePanels():[...panels,reference]
+   view=snapshot(visible,title)
+  }
   catch(e){return toast(e.message)}
   canvas.width=view.plate.width;canvas.height=view.plate.height
   current=pointer=null;marks=[];past=[];future=[];comment.value=''
+  $('#edgeTools').hidden=!view.frames.some(f=>f.info.type==='model')
+  if(isEdge(tool)&&$('#edgeTools').hidden)tools[0].click()
   repaint()
   editor.showModal()
  }
@@ -289,6 +362,7 @@ export function setupReview({$,panels,title,toast,request}){
  $('#keepInk').onclick=()=>discard.close()
  $('#loseInk').onclick=()=>{discard.close();editor.close()}
  editor.onclose=()=>{
+  if(view)view.plate.width=view.plate.height=1
   view=null;current=pointer=null;past=[];future=[];marks=[]
   canvas.width=canvas.height=1
  }
@@ -432,16 +506,23 @@ export function setupReview({$,panels,title,toast,request}){
   try{await navigator.clipboard.writeText($('#savedPath').textContent);say(n,'パスをコピーしました')}
   catch{say(n,'パスを選択してコピーしてください')}
  }
+ const liveEdges=async()=>{
+  if(!editor.open||!view)throw Error('赤ペンを開いてください。保存済みの辺は source=saved で確認できます。')
+  const panels=await Promise.all(view.frames.map(async f=>({...f.info,sha256:await f.digest})))
+  return {id:null,panels,marks:marks.filter(m=>m.edge),comment:comment.value}
+ }
  save.onclick=async()=>{
   if(saving||current||save.disabled)return
   saving=true;buttons()
   try{
    const panels=await Promise.all(view.frames.map(async f=>({...f.info,sha256:await f.digest})))
-   const result=await request({action:'save',comment:comment.value.trim(),marks,panels,image:canvas.toDataURL('image/png')})
+   const memo=comment.value.trim()
+   const result=await request({action:'save',comment:edges?edges.edgeComment(memo,marks):memo,marks,panels,image:canvas.toDataURL('image/png')})
    if(!result?.id)throw Error()
    editor.close()
    openHistory(result)
   }catch{status.textContent='保存できませんでした。空き容量を確認して再試行してください'}
   finally{saving=false;if(editor.open){const error=status.textContent;buttons();status.textContent=error}}
  }
+ return {liveEdges}
 }

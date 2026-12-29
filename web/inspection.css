@@ -63,7 +63,7 @@
   border-radius: 14px;
   background: var(--ui-bg);
   color: var(--ui-text);
-  color-scheme: dark;
+  color-scheme: light;
   box-shadow: var(--ui-shadow-l);
   font: 14px/1.65 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
@@ -227,14 +227,14 @@
   padding: 9px 12px;
   border-left: 4px solid var(--ui-gold);
   border-radius: 6px;
-  background: #33290f;
+  background: var(--ui-gold-fill);
   color: var(--ui-gold);
   overflow-wrap: anywhere;
 }
 
 #inspection-extra .ix-error {
   border-color: var(--ui-danger);
-  background: #371a1f;
+  background: var(--ui-rose-fill);
   color: var(--ui-rose);
 }
 
@@ -334,7 +334,7 @@
   --text: var(--ui-text);
   --muted: var(--ui-muted);
   --mint: var(--ui-mint);
-  --lavender: var(--ui-violet);
+  --lavender: var(--ui-blue);
   --warning: var(--ui-gold);
   --danger: var(--ui-danger);
 }
@@ -367,7 +367,7 @@
   border-radius: 14px;
   background: var(--bg);
   color: var(--text);
-  color-scheme: dark;
+  color-scheme: light;
   accent-color: var(--mint);
   font: 14px/1.6 'Segoe UI', 'Yu Gothic UI', sans-serif;
   box-shadow: var(--ui-shadow-l);
@@ -896,7 +896,7 @@
   padding: 9px 13px;
   border-left: 3px solid var(--warning);
   border-radius: 5px;
-  background: #342d25;
+  background: var(--ui-gold-fill);
   color: var(--warning);
 }
 
@@ -1111,7 +1111,7 @@
 }
 
 #inspection .ins-table tbody tr:hover {
-  background: #202637;
+  background: var(--ui-hover);
 }
 
 #inspection .ins-samples ul {
@@ -1322,7 +1322,7 @@
   border-radius: 14px;
   background: var(--bg);
   color: var(--text);
-  color-scheme: dark;
+  color-scheme: light;
   font: 14px/1.6 system-ui, sans-serif;
   box-shadow: var(--ui-shadow-l);
 }
@@ -1658,7 +1658,7 @@
 }
 
 #insSuite {
-  color-scheme: dark;
+  color-scheme: light;
   width: 96vw;
   height: 94vh;
   max-width: 1800px;

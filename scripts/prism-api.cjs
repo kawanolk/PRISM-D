@@ -18,7 +18,9 @@ const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const FORMATS = {'.zip': 'zip', '.html': 'html', '.json': 'json'};
 const BATCH_KEYS = ['set', 'out', 'reference', 'fast', 'compact'];
 const METHODS = new Set([
-  'listModels', 'loadModel', 'listParts', 'getCamera', 'setCamera',
+  'listModels', 'proposeLibrary', 'loadModel', 'listParts', 'getCamera', 'setCamera',
+  'listBundles', 'selectParts', 'getSelectedParts', 'getLayout', 'setLayout', 'getMemory',
+  'setDisplay', 'captureView', 'compareChanges', 'getLiveEdges',
   'runInspectionSet', 'submit', 'getResults', 'cancel',
   'compare', 'measureGap', 'checkCollision', 'inspect', 'exportReport'
 ]);

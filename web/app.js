@@ -1,16 +1,29 @@
 import * as T from 'three'
-import {pref,host,api,onLibraryChange,setupProjects,importFile,persistent,switching,lite,switchQuality} from './project.js'
+import {memoryDialog} from './resources.js'
+import {workbench} from './workbench.js'
+import {setupModelDiff} from './model-diff.js'
+import {meshDisplay} from './mesh-display.js'
+import {setupTags} from './tags.js'
+import {setupViewpoints,views} from './viewpoints.js'
+import {setupLayout} from './layout.js'
+import {setupPopouts} from './popout.js'
+import {setupDesktop} from './desktop.js'
+import {setupRubric} from './rubric.js'
+import {project,pref,host,workspaceDialog,directModels,api,onLibraryChange,setupProjects,importFile,persistent,switching,lite,switchQuality} from './project.js'
+import {libraryTree} from './library.js'
+import {setupProposal,libraryPlan} from './proposal.js'
 import {organizer} from './groups.js'
 import {setupReview} from './review.js'
 import {setupVision} from './vision.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {hasToon,toonLights,normalView,hasNormalMap} from './mtoon.js'
 import {modelParser} from './loaders.js'
-import {ownedImages,PREVIEW_SIDE,materialTextures,reuseGeometry,reuseTextures} from './textures.js'
+import {ownedImages,PREVIEW_SIDE,materialTextures,reuseGeometry,reuseTextures,shareGeometry} from './textures.js'
 import {exactBounds} from './bounds.js'
 const $=s=>document.querySelector(s),icons=()=>lucide.createIcons(),icon=n=>'<i data-lucide="'+n+'"></i>',esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const types={texture:'テクスチャ',rig_model:'リグ',multiview_to_model:'四面図',uv_unwrap:'UV展開',import_model:'インポート',segment_model:'分割',local:'ローカル'}
-let items=[],files=[],visibleItems=[],active=0,filter='all',linked=true,spin=false,solo=false,copying=false,timeout
+let items=[],files=[],active=0,filter='all',linked=true,spin=false,copying=false,timeout
+let session,difference,restoring=false
 const groups=organizer({$,refresh:list,toast,pref})
 // Visibility is a per-user choice. Hidden entries stay in the library so
 // existing comparisons, parent links and adoption records remain intact.
@@ -26,7 +39,7 @@ let hiddenIds=new Set(stored('astraHiddenModels',strings,[]))
 const listed=a=>!hiddenIds.has(a.id)
 const storedModel=a=>a.type==='local'&&a.url&&!a.file
 const thumbnail=a=>a.picVersion?a.pic+'?v='+a.picVersion:a.pic
-let lastScope='all',beforeHidden='all'
+let byDate=false,beforeHidden='all'
 function setHidden(rows,hide){
  const next=new Set(hiddenIds)
  for(const {id} of rows)hide?next.add(id):next.delete(id)
@@ -43,26 +56,54 @@ $('#hiddenModels').onclick=()=>{
  setScope('hidden')
 }
 $('#localModels').onclick=()=>{
- setScope(filter==='local'?lastScope:'local')
+ byDate=!byDate;list();$('#list').scrollTop=0
  document.body.classList.remove('hide')
 }
-let repairing=false
+const letters='ABCDEF'
+const tree=libraryTree({list:$('#list'),search:$('#search'),pref,refresh:list})
+$('#organizeToggle').onclick=()=>{
+ const panel=$('#organize')
+ panel.hidden=!panel.hidden
+ $('#organizeToggle').setAttribute('aria-expanded',String(!panel.hidden))
+ if(panel.hidden&&($('#group').value||$('#tagFilter').value)){$('#group').value=$('#tagFilter').value='';list()}
+}
+setupProposal({button:$('#proposal'),getItems:()=>items.filter(listed),isDirect:()=>directModels,toast})
 const fav=new Set(stored('favs',strings,[])),names=stored('names',v=>typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(x=>typeof x==='string'),{})
 const title=a=>names[a.id]||a.name.replace(/^(head|body)-candidate-(\d+)-.+/,(s,k,n)=>(k=='head'?'頭部':'体')+' 候補 '+n)
+const tags=setupTags({$,api,toast,refresh:list,items:()=>[...files,...items],title})
 function toast(s){clearTimeout(timeout);$('#toast').textContent=s;$('#toast').hidden=false;timeout=setTimeout(()=>$('#toast').hidden=true,4000)}
-let reviewRequest=0
 function loadedPanel(p){return !!p.a&&!p.busy&&!!p.ready&&p.ready.id===p.a.id&&p.ready.url===p.a.url&&p.ready.fileVersion===p.a.fileVersion}
 function savable(p){return loadedPanel(p)&&!p.reference&&!p.a.file&&!!p.a.url&&!!p.a.fileVersion&&items.some(a=>a.id===p.a.id&&a.url===p.a.url&&a.fileVersion===p.a.fileVersion)}
 function updateControls(){
- $('#swap').disabled=panels.some(p=>!p.a)
+ difference?.refresh()
+ const shown=models.filter(p=>!p.el.hidden)
+ const pair=panels.every(p=>!p.el.hidden)
+ $('#swap').hidden=$('#save').hidden=!pair
+ $('#link').hidden=shown.length<2
+ for(const id of ['reset','spin'])$('#'+id).hidden=!shown.length
+ $('#angles').hidden=!shown.length&&drawing.hidden
+ for(const id of ['visionOpen','inspectionOpen']){
+  const button=$('#'+id)
+  button.disabled=lite||panels[0].el.hidden
+  button.title=lite?liteBlocked:panels[0].el.hidden?'A を開いてから使えます':id==='visionOpen'?'OpenCV 画像比較':'A のモデルを検証'
+ }
+ $('#swap').disabled=panels.some(p=>!p.a||p.busy)
  $('#save').disabled=lite||!panels.every(savable)
 }
-// The standard library keeps its temporary drawings in this window.
-function customArt(a){
- if(!a)return
- return a.referenceFile?{url:thumbnail(a),name:a.referenceFile}:localArt.get(a.id)
-}
+// Each owner can have one drawing for each named camera position. A legacy
+// single image is the front drawing only. Do not show it at another angle.
+let viewpoint=views[0]
 const localArt=new Map()
+function customArt(a,key=viewpoint.key){
+ if(!a)return
+ const saved=a.references?.[key]
+ if(saved)return {name:saved.name,url:saved.version?saved.url+'?v='+saved.version:saved.url}
+ if(!a.references&&key==='front'&&a.referenceFile)return {url:thumbnail(a),name:a.referenceFile}
+ return localArt.get(a.id)?.get(key)
+}
+const directionsOf=a=>new Set(views.filter(v=>customArt(a,v.key)).map(v=>v.key))
+// A drawing opened before any model remains local to this tab.
+const standalone={id:'@standalone',name:'一時設定画'}
 // B can keep one model's drawing while A changes. Only the owner's id is
 // saved: null pins the next drawing shown and false follows A.
 let pinned
@@ -79,22 +120,23 @@ function artOwner(model){
  const id=readPin()
  if(id===false||id===null)return model
  const owner=[...files,...items].find(a=>a.id===id)
- return customArt(owner)?owner:model
+ return directionsOf(owner).size?owner:model
 }
 // A new drawing takes over the pin only while its model is still in A.
 function repin(model){
- if(readPin()!==false&&panels[0].a?.id===model.id)setPin(model.id)
+ if(readPin()!==false&&selectedModel(panels[0])?.id===model.id)setPin(model.id)
 }
 function clearPanel(p){
  p.supersede()
  p.unload()
+ p.releaseRenderer()
  p.a=null
  p.digest=p.ready=null
  p.busy=p.missing=false
  p.reference=false
  p.el.querySelector('b').textContent=p.el.querySelector('b').title=''
  p.el.querySelector('small').textContent=p.stats.textContent=p.msg.textContent=''
- p.el.querySelector('.modes').hidden=p.r.domElement.hidden=true
+ p.el.querySelector('.modes').hidden=p.canvas.hidden=true
 }
 // A previously loaded file was removed or renamed. Drop its scene and
 // readiness but keep the id, so the same model reloads when it comes back.
@@ -106,202 +148,139 @@ function missingModel(p,a){
  p.busy=false;p.missing=true
  p.reference=false
  p.heading()
- p.el.querySelector('.modes').hidden=p.r.domElement.hidden=true
+ p.el.querySelector('.modes').hidden=p.canvas.hidden=true
  p.stats.textContent=''
  p.msg.textContent='3Dファイルが見つかりません。同じファイルを戻すと自動で読み込み直します'
- if(!p.i&&!repairing&&panels[1].a?.id===p.a.id)clearPanel(panels[1])
  list()
 }
-function selectModel(a){
- if(repairing||solo)return panels[active].load(a)
- return compareSource(a)
-}
-async function compareSource(model){
- const [a,b]=panels
- repairing=false
- ++reviewRequest
- pick(0)
- if(!model||!b.reference)clearPanel(b)
- layout(false)
- if(!linked)$('#link').click()
- if(spin)$('#spin').click()
- if(!model)return
- if(!model.file)localStorage[pref('panel0')]=model.id
- const request=reviewRequest
- const current=a.a?.id===model.id&&a.a.url===model.url&&a.a.fileVersion===model.fileVersion&&!a.reference
- let loading=null
- if(!current||!a.root){
-  if(current&&a.busy&&a.loadToken===a.token)loading=a.loading
-  else{loading=a.load(model);a.loading=loading;a.loadToken=a.token}
- }
- displayLocalArt(model)
- await loading
- if(request!==reviewRequest||repairing||solo||a.a?.id!==model.id||!a.root)return
- b.digest=a.digest
- angle(0)
-}
 const liteBlocked='軽量プレビューでは使えません。通常品質に戻してください'
-let savingAdoption=false
-const resolvedDigests=new WeakMap()
-function adoptionChanged(a){
- if(!a?.adopted||!a.url||typeof a.adoptedSha256!=='string'||!/^[0-9a-f]{64}$/.test(a.adoptedSha256))return false
- return panels.some(p=>{
-  if(p.reference||!p.digest||!loadedPanel(p)||p.a.file||p.a.id!==a.id||p.a.url!==a.url||p.a.fileVersion!==a.fileVersion)return false
-  const hex=resolvedDigests.get(p.digest)
-  return typeof hex==='string'&&hex!==a.adoptedSha256
- })
-}
-function watchDigest(p,digest){
- if(!digest)return
- Promise.resolve(digest).then(hex=>{
-  if(typeof hex!=='string'||!/^[0-9a-f]{64}$/.test(hex))return
-  resolvedDigests.set(digest,hex)
-  const item=p.digest===digest&&loadedPanel(p)&&items.find(x=>x.id===p.a.id)
-  if(item&&adoptionChanged(item))list()
- },()=>{})
-}
-function adoptButton(a){
- const btn=document.createElement('button')
- const changed=adoptionChanged(a)
- btn.className='adopt'+(a.adopted?' chosen':'')+(changed?' changed':'')
- btn.textContent=changed?'⚠ 採用後に変更':a.adopted?'✓ 採用済み':'採用'
- btn.title=changed?title(a)+' の現在のファイルは採用時の内容（SHA-256）と異なります。押すと採用の解除を確認します':title(a)+(a.adopted?' の採用を解除':' を採用')
- if(changed)btn.setAttribute('aria-label','採用後に変更：'+title(a)+' の現在のファイルは採用時の内容と異なります。押すと採用の解除を確認します')
- btn.setAttribute('aria-pressed',String(!!a.adopted))
- btn.disabled=savingAdoption||lite
- if(lite)btn.title=liteBlocked
- btn.onclick=e=>{e.stopPropagation();choosePart(a)}
- return btn
-}
-function choosePart(a){
- if(savingAdoption||lite)return
- const previous=items.find(x=>x.adopted&&x.slot===a.slot)
- const remove=previous?.id===a.id
- const save=async()=>{
-  if(savingAdoption)return
-  const req={id:a.id,title:title(a),expected:previous?.id??null,action:remove?'remove':'adopt'}
-  const shown=remove?null:panels.find(p=>!p.reference&&p.a?.id===a.id)
-  const token=shown?.token,digest=shown?.digest
-  if(!remove){
-   req.fileVersion=a.fileVersion
-   if(!a.url||a.file||!a.fileVersion)return toast('ファイルを確認できません。最新の一覧を確認してください')
-   if(shown&&(shown.a.file||!loadedPanel(shown)||shown.a.url!==a.url||shown.a.fileVersion!==a.fileVersion))return toast('表示中のモデルの読み込みが完了し、最新の状態になってから採用してください')
-  }
-  savingAdoption=true
-  try{
-   if(shown){
-    const hex=await Promise.resolve(digest).catch(()=>null)
-    if(typeof hex!=='string'||!/^[0-9a-f]{64}$/.test(hex)||shown.token!==token||shown.a?.id!==a.id||shown.a.fileVersion!==req.fileVersion)return toast('モデルの内容を確認できませんでした。読み込み直してから採用してください')
-    req.sha256=hex
-   }
-   const ok=await api('adopt',req)
-   await library()
-   toast(ok===true?(remove?title(a)+' の採用を解除しました':title(a)+' を採用しました'):'保存できませんでした。最新の一覧を確認してください')
-  }catch{toast('採用状態を確認できません。アプリを開き直してください')}
-  finally{savingAdoption=false;list()}
- }
- if(!previous)return save()
- const dlg=$('#adoptDialog')
- const changed=remove&&adoptionChanged(a)
- $('#adoptTitle').textContent=changed?'採用時と内容が異なるモデルの採用を解除しますか？':remove?'採用を解除しますか？':'採用する候補を変更しますか？'
- $('#adoptText').textContent=(changed?'「'+title(a)+'」の現在のファイルは採用時の内容（SHA-256）と異なります。解除すると採用時の記録は完全に削除され、元に戻せません。通常の状態に戻したい場合は、解除せずに「キャンセル」を押し、採用時のファイルに戻してください。採用し直さなくても採用済みの状態に戻ります。':remove?'「'+title(a)+'」を採用済み一覧から外します。':'「'+title(previous)+'」から「'+title(a)+'」に切り替えます。')+'モデルのファイルは残ります。'
- $('#adoptConfirm').textContent=remove?'採用を解除':'切り替える'
- $('#adoptCancel').onclick=()=>dlg.close()
- $('#adoptConfirm').onclick=()=>{dlg.close();save()}
- dlg.showModal()
-}
 function list(){
  const hidden=filter==='hidden',all=[...files,...items]
  $('#hiddenModels').setAttribute('aria-pressed',String(hidden))
  $('#hiddenCount').textContent=all.filter(a=>!listed(a)).length
  $('#hideRows').textContent=hidden?'一覧に戻す':'非表示にする'
- $('#localModels').setAttribute('aria-pressed',String(filter==='local'))
- $('#adoptCount').textContent=items.filter(x=>listed(x)&&x.adopted).length
- for(const p of panels){
+ $('#localModels').setAttribute('aria-pressed',String(byDate))
+ syncDrawing()
+ for(const p of models){
+  if(p.el.hidden)continue
   const heading=p.el.querySelector('.heading')
-  if(p.i===1&&!repairing){
-   artButton.hidden=!panels[0].a||panels[0].missing
-   const foreign=p.reference&&p.artId!==panels[0].a?.id,locked=readPin()!==false
-   artButton.textContent=foreign?'A用の画像を選択':p.reference?'設定画を変更':'設定画を開く'
-   artButton.title=foreign?'別の画像を選んでAに関連付け、固定もその画像に切り替えます。固定中の画像はコピーしません':artTitle
-   restoreArt.hidden=foreign||!customArt(panels[0].a)
-   pinButton.hidden=!p.reference
-   pinButton.textContent=locked?'固定中':'固定'
-   pinButton.title=locked?'Aを切り替えてもこの設定画を表示します。押すと固定を外し、モデルごとの設定画に戻します':'Aを切り替えてもこの設定画を表示し続けます'
-   pinButton.setAttribute('aria-pressed',String(locked))
-   p.r.domElement.hidden=true
-   heading.querySelector('b').textContent=p.reference?'設定画　'+p.stage.querySelector('img')?.alt:'設定画'
-   p.msg.textContent=p.reference?'':panels[0].a?'このモデルには設定画がありません':'Aに合わせて設定画を表示します'
-  }else if(!p.a){
-   heading.querySelector('b').textContent=p.i?'修正後のモデル':'3Dモデル'
+  if(!p.a){
+   heading.querySelector('b').textContent='3Dモデル'
    p.msg.textContent=hidden?'一覧の目のボタンでモデルを戻せます':
     all.length&&!all.some(listed)?'すべて非表示です。「非表示」から戻せます':'ライブラリからモデルを選んでください'
    if(persistent&&!all.length&&!p.i){
     const intro=document.createElement('div')
     intro.className='emptyWork'
-    intro.innerHTML=icon('box')+'<b>最初のモデルを追加</b><small>GLB・FBX・VRM をここにドロップするか、<br>ファイルを選んで Models にコピーします。</small><button class="workPrimary">'+icon('folder-open')+'ファイルを選ぶ</button>'
+    intro.innerHTML=icon('box')+'<b>最初のモデルを追加</b><small>GLB・FBX・VRM をここにドロップするか、<br>ファイルを選んで作業フォルダにコピーします。</small><button class="workPrimary">'+icon('folder-open')+'ファイルを選ぶ</button>'
     intro.querySelector('button').onclick=()=>$('#open').click()
     p.msg.replaceChildren(intro)
    }
    p.el.querySelector('.modes').hidden=true
-   p.r.domElement.hidden=true
+   p.canvas.hidden=true
   }
-  for(const b of heading.querySelectorAll('button:not(.letter,.adopt,#openArt,#restoreArt)'))b.disabled=!p.a
-  heading.querySelector('.adopt')?.remove()
-  const item=p.a&&!p.a.file&&items.find(x=>x.id===p.a.id)
-  if(!p.reference&&item?.url)heading.querySelector('.push').after(adoptButton(item))
+  heading.querySelector('.modelMenu').hidden=!p.a
  }
  updateControls()
- const q=$('#search').value.trim().toLowerCase()
- const scope=all.filter(a=>hidden?!listed(a):listed(a)&&(filter==='local'?storedModel(a):filter=='adopted'?a.adopted:filter=='3d'?a.url:filter=='fav'?fav.has(a.id):true))
- if(filter==='local')scope.sort((a,b)=>parseInt(b.fileVersion||'0',16)-parseInt(a.fileVersion||'0',16))
- groups.options(scope)
- const rows=scope.filter(a=>groups.visible(a)&&[title(a),a.name,groups.category(a),a.id,a.type,types[a.type],a.version].join(' ').toLowerCase().includes(q))
- visibleItems=rows
+ const q=$('#search').value.trim().normalize().toLowerCase()
+ const scope=all.filter(a=>hidden?!listed(a):listed(a)&&(filter==='fav'?fav.has(a.id):filter==='3d'?!!a.url:true))
+ $('#onlyModels').hidden=filter!=='3d'&&all.every(a=>!!a.url)
+ if(byDate)scope.sort((a,b)=>parseInt(b.fileVersion||'0',16)-parseInt(a.fileVersion||'0',16))
+ groups.options(scope);tags.options(scope)
+ const rows=scope.filter(a=>groups.visible(a)&&tags.visible(a)&&(!q||tree.matches(a,q)||[title(a),a.name,groups.category(a),...(a.tags||[]),a.id,a.type,types[a.type],a.version].join(' ').normalize().toLowerCase().includes(q)))
  groups.show(rows)
  $('#count').textContent=rows.length+' 件'
- $('#list').replaceChildren()
- for(const a of rows){
- const row=document.createElement('div'),letters=panels.filter(p=>p.a?.id==a.id&&!p.el.hidden&&!p.reference).map(p=>p.letter)
- row.className='item '+(letters[0]||'');row.tabIndex=0;row.role='button';row.title=title(a)+'\n'+a.id+'\n'+(a.version||'')
- row.innerHTML=(a.pic?'<img loading="lazy" src="'+esc(thumbnail(a))+'" alt="">':'<div class="thumb">'+icon(a.url?'box':'image-off')+'</div>')+'<div><b>'+esc(title(a))+'</b><div class="modelActions"><small>'+esc(types[a.type]||a.type)+' · '+(a.url?a.ext:a.pic?'画像':'情報のみ')+'</small></div></div><button title="お気に入り" class="'+(fav.has(a.id)?'fav':'')+'">'+icon('star')+'</button>'+(letters.length?'<span class="tag">'+letters.join('/')+'</span>':'')
- row.onclick=()=>{
-  selectModel(a)
-  if(innerWidth<=920)document.body.classList.add('hide')
+ const empty=!all.length?'この作業にはまだモデルがありません。':hidden&&!scope.length?'非表示にした項目はありません。':'該当するモデルがありません'
+ const shown=models.filter(p=>p.a&&!p.el.hidden)
+ tree.render(rows,a=>modelRow(a,shown,hidden),empty,shown.map(p=>p.a.id))
+ lucide.createIcons({root:$('#views')})
+ for(const p of [...models,reference])if(p.separate)lucide.createIcons({root:p.el})
+}
+function modelRow(a,shown,hidden){
+ const row=document.createElement('div'),assigned=shown.filter(p=>p.a?.id===a.id).map(p=>p.letter)
+ row.className='item '+(assigned[0]||'')
+ if(assigned.length)row.classList.add('placed')
+ row.tabIndex=0;row.role='button';row.title=title(a)+'\n'+a.id+'\n'+(a.version||'')
+ const thumb=a.pic?'<img loading="lazy" decoding="async" src="'+esc(thumbnail(a))+'" alt="">':'<div class="thumb">'+icon(a.url?({VRM:'person-standing',FBX:'bone',GLB:'box'}[a.ext]||'shapes'):'image-off')+'</div>'
+ row.innerHTML=thumb+'<div class="modelInfo"><b>'+esc(title(a))+'</b><div class="modelActions"><small></small></div></div><span class="targets"></span><span class="rowTools"></span>'
+ row.querySelector('small').textContent=a.missing?'ファイル未取得':a.url?a.ext:a.pic?'画像':'情報のみ'
+ if(a.referenceFile)row.querySelector('.modelActions').insertAdjacentHTML('beforeend',icon('image'))
+ const tool=(group,label,html,click,pressed)=>{
+  const b=document.createElement('button')
+  b.title=label;b.setAttribute('aria-label',title(a)+'を'+label)
+  if(pressed!=null)b.setAttribute('aria-pressed',String(pressed))
+  b.innerHTML=html
+  b.onclick=e=>{e.stopPropagation();click()}
+  row.querySelector(group).append(b)
+  return b
  }
- row.onkeydown=e=>{if(e.key=='Enter'&&e.target==row)row.click()}
- row.querySelector('button').onclick=e=>{e.stopPropagation();fav.has(a.id)?fav.delete(a.id):fav.add(a.id);localStorage[pref('favs')]=JSON.stringify([...fav]);list()}
- const star=row.querySelector('button'),tools=document.createElement('span'),eye=document.createElement('button')
- star.setAttribute('aria-label','お気に入り')
- tools.className='rowTools'
- eye.className='visibility'
- eye.title=hidden?'一覧に戻す':'一覧から非表示にする'
- eye.setAttribute('aria-label',title(a)+'を'+eye.title)
- eye.innerHTML=icon(hidden?'eye':'eye-off')
- eye.onclick=e=>{e.stopPropagation();setHidden([a],!hidden)}
- star.replaceWith(tools);tools.append(star,eye)
+ const favorite=fav.has(a.id)
+ tool('.rowTools',favorite?'お気に入りから外す':'お気に入りに追加',icon('star'),()=>{
+  favorite?fav.delete(a.id):fav.add(a.id)
+  localStorage[pref('favs')]=JSON.stringify([...fav]);list()
+ },favorite).classList.toggle('fav',favorite)
+ tool('.rowTools',hidden?'一覧に戻す':'非表示にする',icon(hidden?'eye':'eye-off'),()=>setHidden([a],!hidden)).className='visibility'
+ if(a.url){
+  for(const {i,letter} of models.slice(0,models.length>3?2:3))
+   tool('.targets',letter+' に配置',letter,()=>togglePlacement(a,i),assigned.includes(letter))
+  if(models.length>3&&$('#bulk').hidden){
+   const extra=document.createElement('select')
+   extra.setAttribute('aria-label',title(a)+'の配置先')
+   extra.add(new Option(assigned.filter(c=>c>'B').join('/')||'＋',''))
+   for(const p of models.slice(2))extra.add(new Option(p.letter+' に配置',p.i))
+   extra.onclick=e=>e.stopPropagation()
+   extra.onchange=()=>{if(extra.value)togglePlacement(a,Number(extra.value))}
+   row.querySelector('.targets').append(extra)
+  }
+ }
+ row.onclick=()=>place(a,active)
+ row.onkeydown=e=>{if((e.key==='Enter'||e.key===' ')&&e.target===row){e.preventDefault();row.click()}}
+
+ tags.decorate(row,a,!$('#bulk').hidden)
  groups.decorate(row,a)
- const actions=row.querySelector('.modelActions'),small=actions.querySelector('small')
- if(a.missing)small.textContent='ファイル未取得'
- if((a.url&&!a.file||a.adopted)&&$('#bulk').hidden){
-  actions.append(adoptButton(a))
-  if(a.adopted)row.classList.add('selectedPart')
- }
- $('#list').append(row)
- }
- if(persistent&&!all.length)$('#list').innerHTML='<div class="empty">この作業にはまだモデルがありません。</div>'
- else if(!rows.length)$('#list').innerHTML='<div class="empty">'+(hidden&&!scope.length?'非表示にした項目はありません。':filter==='local'&&!scope.length?'Models フォルダに GLB・FBX・VRM を保存すると、ここに表示されます。':filter==='adopted'&&!scope.length?'採用したモデルはまだありません。一覧で「採用」を押すと、ここに表示されます。':'該当するモデルがありません')+'</div>'
- icons()
+ return row
 }
-function pick(i){if(!repairing)i=0;active=i;panels.forEach((p,j)=>p.el.classList.toggle('active',i==j));if(spin)requestRender()}
+function togglePlacement(model,index){
+ const panel=models[index]
+ if(panel.el.hidden||panel.a?.id!==model.id)return place(model,index)
+ clearPanel(panel)
+ panel.savedId=null
+ localStorage.removeItem(pref('panel'+index))
+ if(!index)localStorage.setItem(pref('astraBlank'),'1')
+ pick(index)
+ list()
+}
+async function place(model,index){
+ const panel=models[index]
+ if(panel.el.hidden)setOpen(panel,true,false)
+ pick(index)
+ if(innerWidth<=920)document.body.classList.add('hide')
+ if(loadedPanel(panel)&&panel.a===model&&panel.root)return
+ await panel.load(model)
+}
+function pick(i){
+ active=i
+ for(const p of models){
+  p.el.classList.toggle('active',i===p.i&&!p.el.hidden)
+  p.el.querySelector('.letter').setAttribute('aria-pressed',String(i===p.i&&!p.el.hidden))
+ }
+ if(spin)requestRender()
+}
 function mirror(p){
- if(!linked||solo||copying)return
+ if(!linked||copying||p.el.hidden||restoring)return
  copying=true
- const b=panels[1-p.i]
- b.cam.position.copy(p.cam.position);b.cam.up.copy(p.cam.up);b.orbit.target.copy(p.orbit.target);b.cam.zoom=p.cam.zoom;b.cam.updateProjectionMatrix();b.orbit.update()
- copying=false
+ try{
+  for(const b of models){
+   if(b===p||b.el.hidden)continue
+   b.cam.position.copy(p.cam.position);b.cam.up.copy(p.cam.up);b.orbit.target.copy(p.orbit.target)
+   b.cam.zoom=p.cam.zoom;b.cam.updateProjectionMatrix();b.orbit.update()
+  }
+ }finally{copying=false}
 }
-const modes=[['palette','質感'],['box','形状'],['waypoints','ワイヤー'],['bone','骨格'],['image','法線'],['sun','凹凸']]
+const modes=[
+ ['palette','質感'],['box','形状'],['triangle','三角','三角形ワイヤーフレーム'],['bone','骨格'],
+ ['image','法線'],['sun','凹凸'],['grid-2x2','四角','推定四角形ワイヤーフレーム'],
+ ['swatch-book','色分け','パーツの束ごとに色分け'],['unfold-horizontal','UV','UV展開図']
+]
 // Frees a model that is no longer shown. `images` holds the bitmaps that only
 // this load decoded, including those no material ended up using.
 function release(o,images){
@@ -318,46 +297,103 @@ function release(o,images){
 // Frames are drawn on demand: setting `dirty` on a panel requests one, and
 // auto rotation keeps requesting them while it runs.
 const SPIN_INTERVAL=1000/(lite?30:60),SPIN_MAX_STEP=250
-let frame=0,spinLast=null,spinDue=0
-function requestRender(){frame||=requestAnimationFrame(render)}
+let frame=0,frameHost=window,spinLast=null,spinDue=0
+function requestRender(){
+ const source=document.hidden&&models.find(p=>p.separate&&!p.el.ownerDocument.hidden)
+ const target=(source&&source.el.ownerDocument.defaultView)||window
+ if(frame&&target===frameHost)return
+ if(frame&&!frameHost.closed)frameHost.cancelAnimationFrame(frame)
+ frameHost=target
+ frame=target.requestAnimationFrame(render)
+}
 class Panel{
  #dirty=false
  get dirty(){return this.#dirty}
  set dirty(value){this.#dirty=value;if(value)requestRender()}
  constructor(i){
- this.i=i;this.letter='AB'[i]
- const el=this.el=document.createElement('section');el.className=this.letter;$('#views').append(el)
- el.innerHTML='<div class="heading"><button class="letter" title="ここに表示">'+this.letter+'</button><b></b><small></small><div class="push"></div><button title="モデルIDをコピー">'+icon('copy')+'</button><button title="表示名を変更">'+icon('pencil')+'</button><button title="このモデルだけ90度回転">'+icon('rotate-cw')+'</button></div><div class="stage"><div class="msg"></div></div><div class="modes">'+modes.map(([n,t])=>'<button>'+icon(n)+t+'</button>').join('')+'</div><div class="stats"></div>'
+ this.i=i;this.letter=letters[i]
+ const el=this.el=document.createElement('section')
+ el.className=this.letter;el.id='view'+this.letter
+ $('#views').append(el)
+ el.innerHTML='<div class="heading"><button class="letter" title="この画面に配置">'+this.letter+'</button><b></b><small></small><div class="push"></div>'+
+  '<details class="modelMenu"><summary aria-label="モデルの操作" title="モデルの操作">'+icon('ellipsis')+'</summary><div>'+
+  '<button class="copyId">'+icon('copy')+'IDをコピー</button><button class="rename">'+icon('pencil')+'表示名を変更</button>'+
+  '<button class="rotate">'+icon('rotate-cw')+'90度回転</button></div></details>'+
+  '<button class="closePane" title="'+this.letter+' を閉じる" aria-label="'+this.letter+' を閉じる">'+icon('x')+'</button></div>'+
+  '<div class="stage"><div class="msg"></div></div><div class="modes">'+modes.map(([n,t,label],i)=>'<button data-mode="'+i+'" title="'+(label||t)+'">'+icon(n)+t+'</button>').join('')+'</div><div class="stats"></div>'
  const find=s=>el.querySelector(s)
  this.stage=find('.stage');this.msg=find('.msg');this.stats=find('.stats')
  el.onpointerdown=()=>pick(i)
- const buttons=el.querySelectorAll('.heading button')
- buttons[0].onclick=()=>{pick(i);document.body.classList.remove('hide')}
- buttons[1].onclick=async()=>{await navigator.clipboard.writeText(this.a.id);toast('ID をコピーしました')}
- buttons[2].onclick=()=>{let s=prompt('表示名',title(this.a));if(s?.trim()){names[this.a.id]=s.trim();localStorage[pref('names')]=JSON.stringify(names);for(let p of panels)if(p.a)p.heading();list()}}
+ find('.letter').setAttribute('aria-label',this.letter+' にモデルを配置')
+ find('.letter').onclick=()=>{pick(i);document.body.classList.remove('hide')}
+ find('.closePane').onclick=()=>setOpen(this,false)
+ find('.closePane').onpointerdown=e=>e.stopPropagation()
+ const menu=find('.modelMenu')
+ menu.onkeydown=e=>{if(e.key==='Escape'){menu.open=false;find('summary').focus()}}
+ menu.onclick=e=>{if(e.target.closest('button'))menu.open=false}
+ find('.copyId').onclick=async()=>{
+  try{await navigator.clipboard.writeText(this.a.id);toast('ID をコピーしました')}
+  catch{toast('ID をコピーできませんでした')}
+ }
+ find('.rename').onclick=()=>{
+  const s=prompt('表示名',title(this.a))
+  if(!s?.trim())return
+  names[this.a.id]=s.trim();localStorage[pref('names')]=JSON.stringify(names)
+  for(const p of models)if(p.a)p.heading()
+  list()
+ }
  this.buttons=el.querySelectorAll('.modes button');this.buttons.forEach((b,j)=>b.onclick=()=>this.mode(j))
- buttons[3].onclick=()=>{if(!this.root)return;let q=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.PI/2);this.root.position.applyQuaternion(q);this.root.quaternion.premultiply(q);this.dirty=true}
- const r=this.r=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true,powerPreference:'high-performance'})
- r.setPixelRatio(Math.min(2,devicePixelRatio));this.stage.append(r.domElement)
- r.domElement.addEventListener('webglcontextrestored',()=>this.dirty=true)
+ find('.rotate').onclick=()=>{
+  if(!this.root)return
+  const q=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.PI/2)
+  this.root.position.applyQuaternion(q);this.root.quaternion.premultiply(q);this.dirty=true
+ }
+ // A drawing or an empty slot needs no full-size MSAA/depth buffers.
+ this.r=null
+ this.canvas=this.newCanvas()
+ this.stage.append(this.canvas)
+ el.addEventListener('partchange',()=>session?.schedule())
  if(lite){this.tag=document.createElement('div');this.tag.className='previewTag';this.tag.hidden=true;this.stage.append(this.tag)}
  this.scene=new T.Scene();this.cam=new T.OrthographicCamera(-1,1,1,-1,.01,100);this.cam.position.z=5
  const key=new T.DirectionalLight(0xfff7f0,1.85),rim=new T.DirectionalLight(0xdbe5ff,1.7)
  key.position.set(4,6,4);rim.position.set(-4,2,-3);const fill=new T.DirectionalLight(0xfffaff,.68);fill.position.set(-1,0,4);this.scene.add(new T.HemisphereLight(0xffffff,0xb3b5d3,1.8),key,rim,fill)
  this.normalLights=this.scene.children.filter(o=>o.isLight)
  this.toonRig=toonLights();this.toonRig.visible=false;this.scene.add(this.toonRig)
- this.orbit=new OrbitControls(this.cam,r.domElement);this.orbit.minZoom=.2;this.orbit.maxZoom=30
+ this.orbit=new OrbitControls(this.cam,this.canvas);this.orbit.minZoom=.2;this.orbit.maxZoom=30
  this.stage.addEventListener('wheel',()=>pick(i),{passive:true})
- this.orbit.addEventListener('change',()=>{this.dirty=true;mirror(this)})
+ this.orbit.addEventListener('change',()=>{this.dirty=true;mirror(this);if(!spin)session?.schedule()})
  this.clay=new T.MeshStandardMaterial({color:0xc2c7db,roughness:.75,side:T.DoubleSide})
  this.wire=new T.MeshBasicMaterial({color:0x394568,wireframe:true})
  this.ghost=new T.MeshBasicMaterial({color:0x7481a6,transparent:true,opacity:.14,depthWrite:false})
+ this.display=meshDisplay(this,{toast})
  new ResizeObserver(()=>this.size()).observe(this.stage)
  }
+ newCanvas(){
+  const canvas=this.stage.ownerDocument.createElement('canvas')
+  canvas.width=canvas.height=1;canvas.hidden=true
+  canvas.addEventListener('webglcontextrestored',()=>this.dirty=true)
+  return canvas
+ }
+ releaseRenderer(){
+  if(!this.r)return
+  this.r.dispose()
+  this.r.forceContextLoss()
+  this.r=null
+  this.orbit.disconnect()
+  const next=this.newCanvas()
+  this.canvas.replaceWith(next)
+  this.canvas=next
+  this.orbit.connect(next)
+ }
  size(){
- const w=this.stage.clientWidth,h=this.stage.clientHeight;if(!w||!h)return
+ const w=this.stage.clientWidth,h=this.stage.clientHeight
+ const canvas=this.canvas
+ if(!this.r)return
+ if(!this.root||!w||!h||this.el.hidden||canvas.hidden){
+  if(canvas.width!==1||canvas.height!==1)this.r.setDrawingBufferSize(1,1,1)
+  return
+ }
  const ratio=Math.min(2,devicePixelRatio)
- const canvas=this.r.domElement
  if(canvas.width!==Math.floor(w*ratio)||canvas.height!==Math.floor(h*ratio)||this.r.getPixelRatio()!==ratio)
   this.r.setDrawingBufferSize(w,h,ratio)
  const k=1.14/Math.min(w,h)
@@ -371,16 +407,19 @@ class Panel{
  mode(j){
  if(!this.root)return
  if(j==3&&!this.bones){toast('このモデルにはボーンがありません');return}
- if(j>3&&!this.normalMaps){toast('このモデルには法線マップがありません');return}
+ if((j===4||j===5)&&!this.normalMaps){toast('このモデルには法線マップがありません');return}
+ if(this.i===1)this.clearModelDiff?.()
  this.current=j
  this.toonRig.visible=this.useMToon&&j===0
  this.normalLights.forEach(light=>light.visible=!this.toonRig.visible)
- this.buttons.forEach((b,k)=>b.classList.toggle('on',k==j))
- this.root.traverse(m=>{
+ this.buttons.forEach((b,k)=>{b.classList.toggle('on',k===j);b.setAttribute('aria-pressed',String(k===j))})
+ if(this.helper)this.helper.visible=j===3
+ this.dirty=true
+ if(!this.display.show(j))this.root.traverse(m=>{
   if(m.isMesh)m.material=j>3?this.normalView(m.userData.original,j>4?'relief':'normal'):[m.userData.original,this.clay,this.wire,this.ghost][j]
  })
- if(this.helper)this.helper.visible=j==3
- this.dirty=true
+ this.display.applySelection()
+ session?.schedule()
  }
  normalView(source,kind){
  if(Array.isArray(source))return source.map(mat=>this.normalView(mat,kind))
@@ -395,8 +434,15 @@ class Panel{
  this.network?.abort();this.network=null
  return this.token=Symbol()
  }
- unload(){
- if(this.root){this.scene.remove(this.root);release(this.root,this.images);this.root=this.images=null}
+ unload(replacing=false){
+ this.clearModelDiff?.()
+ this.display.clear()
+ if(this.root){
+  this.scene.remove(this.root);release(this.root,this.images);this.root=this.images=null
+  // No subsequent frame may run to evict the previous meshes from three's list.
+  this.r.renderLists.dispose()
+  if(!replacing)this.size()
+ }
  if(this.tag)this.tag.hidden=true
  if(this.helper){this.scene.remove(this.helper);this.helper.dispose();this.helper=null}
  this.vrm?.dispose();this.vrm=null
@@ -406,8 +452,8 @@ class Panel{
  delete this.el.dataset.partialUpdate
  }
  async load(a,updating=false){
- if(!a||this.i&&!repairing)return
- localStorage.removeItem(pref('astraBlank'))
+ if(!a||this.el.hidden)return
+ if(!this.i)localStorage.removeItem(pref('astraBlank'))
  const token=this.supersede()
  this.busy=true
  if(!updating){
@@ -416,18 +462,19 @@ class Panel{
  this.reference=false
  this.a=a;this.heading();list();if(!a.file)localStorage[pref('panel'+this.i)]=a.id
  this.unload();this.digest=null;this.el.querySelector('.modes').hidden=true
- this.r.domElement.hidden=true;this.stats.textContent='';this.msg.textContent='読み込み中…'
+ this.canvas.hidden=true;this.stats.textContent='';this.msg.textContent='読み込み中…'
  }
  const preview=reason=>{
  this.busy=false
+ updateControls()
  this.msg.textContent=''
  if(a.pic){let img=new Image();img.src=thumbnail(a);this.stage.append(img)}
  else this.msg.textContent='プレビューはありません'
  this.stats.textContent=reason
  }
  if(!a.url)return preview(a.pic?'プレビュー画像のみ · 3D表示には書き出しが必要です':'モデル情報のみ · 3Dファイル未取得')
- // Only GLB files of the library are refreshed live and need image digests.
- const network=this.network=new AbortController(),images=ownedImages(a.ext==='GLB'&&!a.file)
+ // Model panels share decoded GLB/VRM images, including live updates.
+ const network=this.network=new AbortController(),images=ownedImages(a.ext!=='FBX',network.signal)
  let made=null,shown=false
  try{
  const manager=new T.LoadingManager()
@@ -477,27 +524,40 @@ class Panel{
  // A writer can briefly leave the new file incomplete. Keep the previous
  // scene and controls intact until parsing and validation have succeeded.
  const previousMode=updating&&this.root?this.current:null
+ // Share only byte-equivalent attributes with another panel. The old live
+ // update path must leave these shared buffers untouched.
+ const peer=models.find(p=>p!==this&&p.root&&p.a?.url===a.url&&p.a.id===a.id&&p.a.fileVersion===a.fileVersion)
+ if(peer)shareGeometry(peer.root,group)
+ this.r??=new T.WebGLRenderer({canvas:this.canvas,antialias:true,alpha:true,preserveDrawingBuffer:true,powerPreference:'high-performance'})
  if(updating){
   if(this.root){
    const delta=this.root.quaternion.clone().multiply(group.quaternion.clone().invert())
    group.position.applyQuaternion(delta);group.quaternion.copy(this.root.quaternion)
   }
   const partial=live?{...reuseGeometry(this.root,group),textures:reuseTextures(this.root,group,this.images,images,digests,this.r)}:null
-  this.unload()
+  this.unload(true)
   if(partial)this.el.dataset.partialUpdate=JSON.stringify(partial)
   this.a=a;this.reference=false
   this.heading()
  }
- this.useMToon=useMToon;this.digest=digest;watchDigest(this,digest)
+ this.useMToon=useMToon;this.digest=digest
  this.root=group;this.images=images;shown=true
  this.scene.add(group);group.updateMatrixWorld(true)
- if(avatar)this.vrm=avatar.control(this)
+ if(avatar){
+  this.vrm=avatar.control(this)
+  if(peer?.vrm?.bytes && digest && peer.digest){
+   const source=peer.vrm.bytes, control=this.vrm
+   Promise.all([digest,peer.digest]).then(([a,b])=>{
+    if(a&&a===b&&this.vrm===control)control.bytes=source
+   }).catch(()=>{})
+  }
+ }
  if(this.tag){
   this.tag.textContent='軽量プレビュー｜'+(images.reduced?'画像 '+images.reduced+' 枚を長辺 '+PREVIEW_SIDE+' px に縮小':'縮小した画像はありません')
   this.tag.hidden=false
  }
  this.bones=bones;this.normalMaps=normals.size
- this.buttons.forEach((b,k)=>{if(k>3)b.hidden=!normals.size})
+ this.buttons.forEach((b,k)=>{if(k===4||k===5)b.hidden=!normals.size})
  if(bones){this.helper=new T.SkeletonHelper(group);this.helper.material.depthTest=false;this.helper.renderOrder=10;this.scene.add(this.helper)}
  const size=a.size<1048576?['KB',(a.size/1024).toFixed(1)]:['MB',(a.size/1048576).toFixed(1)]
  this.stats.innerHTML=[['三角形',Math.round(faces).toLocaleString()],['カラー画像',textures.size],['ボーン',bones],size].map(([k,n])=>'<span><b>'+n+'</b>'+k+'</span>').join('')
@@ -507,18 +567,11 @@ class Panel{
   summary.textContent=this.vrm.rows.join('　｜　作者 ')
   this.stats.append(summary)
  }
- this.msg.textContent='';this.el.querySelector('.modes').hidden=false;this.r.domElement.hidden=false;this.size()
- this.mode(previousMode!=null&&(previousMode!==3||bones)&&(previousMode<4||normals.size)?previousMode:textures.size?0:1)
- const restored=this.missing;this.busy=this.missing=false;this.ready=a;if(!updating)list()
- if(updating){
-  if(!repairing&&!solo&&!this.i&&panels[1].reference){
-   const b=panels[1]
-   b.a=a;b.digest=digest
-  }else if(restored&&!repairing&&!solo&&!this.i&&!panels[1].a){
-   displayLocalArt(a);panels[1].digest=digest
-  }
-  list()
- }
+ this.msg.textContent='';this.el.querySelector('.modes').hidden=false;this.canvas.hidden=false;this.size()
+ this.display.loaded()
+ this.mode(previousMode!=null&&!this.buttons[previousMode]?.disabled&&(previousMode!==3||bones)&&(![4,5].includes(previousMode)||normals.size)?previousMode:textures.size?0:1)
+ this.busy=this.missing=false;this.ready=a
+ list();session?.schedule()
  }catch(e){
   network.abort()
   if(!shown)release(made,images)
@@ -529,23 +582,20 @@ class Panel{
  }
  }
 }
+// The inspection API retains the same two model instances for its lifetime.
 const panels=[new Panel(0),new Panel(1)]
+const models=panels.slice(),comparison=panels.slice()
+panels[1].el.hidden=true
+document.addEventListener('pointerdown',event=>{
+ for(const menu of document.querySelectorAll('.modelMenu[open]'))if(!menu.contains(event.target))menu.open=false
+})
 // Public inspection API. Nothing is imported or changed until a method is called.
 {
  const methods=['listModels','loadModel','listParts','getCamera','setCamera','runInspectionSet','submit','getResults','cancel','compare','measureGap','checkCollision','inspect','exportReport']
- const slots=new Map([['A',0],['a',0],[0,0],['B',1],['b',1],[1,1]])
+ const slots=new Map([...letters].flatMap((c,i)=>[[c,i],[c.toLowerCase(),i],[i,i]]))
  const loadable=a=>!!a.url&&!a.missing&&['GLB','VRM','FBX'].includes(a.ext)
  const requireReady=()=>{
   if(!ready)throw Error('アプリの準備が終わっていません。少し待ってからやり直してください。')
- }
- const enterRepair=index=>{
-  if(repairing)return
-  ++reviewRequest
-  repairing=true
-  // Outside repair mode panel B only shows the reference of panel A.
-  if(index===1||panels[1].reference||!panels[1].root)clearPanel(panels[1])
-  pick(index)
-  layout(false)
  }
  const bridge={
   listModels(){
@@ -554,15 +604,18 @@ const panels=[new Panel(0),new Panel(1)]
   },
   async loadModel({slot,id}={}){
    requireReady()
-   if(!slots.has(slot))throw Error('読み込み先にはAまたはBを指定してください。')
-   const index=slots.get(slot),panel=panels[index]
+   if(!slots.has(slot))throw Error('読み込み先は A〜F です。')
+   const index=slots.get(slot)
    const model=typeof id==='string'?items.find(a=>a.id===id&&loadable(a)):null
    if(!model)throw Error('指定されたIDのモデルがライブラリにありません。')
+   const panel=ensurePanel(index)
    if(panel.busy)throw Error('モデルを読み込み中です。完了してからやり直してください。')
-   enterRepair(index)
-   await panel.load(model)
+   if(panel.el.hidden)setOpen(panel,true,false)
+   pick(index)
+   if(!loadedPanel(panel)||!panel.root||panel.a!==model)await panel.load(model)
    if(panel.a?.id!==model.id)throw Error('別のモデルが選択されたため、読み込みを中断しました。')
    if(!panel.root||panel.reference)throw Error('モデルを読み込めませんでした。')
+   await session?.save()
    return {id:model.id,name:title(model)}
   }
  }
@@ -574,12 +627,30 @@ const panels=[new Panel(0),new Panel(1)]
   })
   return suite
  }
- const publicApi={version:1}
+ const publicApi={
+  version:1,
+  async proposeLibrary(input){
+   requireReady()
+   return libraryPlan(items.filter(listed),input,directModels)
+  }
+ }
  // Inspections and reports must not be made from reduced textures.
  const liteMethods=['listModels','loadModel','listParts','getCamera','setCamera','getResults','cancel']
  for(const name of methods)publicApi[name]=async(...args)=>{
   if(lite&&!liteMethods.includes(name))throw Error(liteBlocked)
+  if(name==='loadModel'&&!items.some(a=>a.id===args[0]?.id))await library()
+  if(name==='loadModel'&&slots.get(args[0]?.slot)>=2){
+   const answer=await bridge.loadModel(args[0])
+   return {slot:args[0].slot,...answer}
+  }
   return (await openSuite())[name](...args)
+ }
+ for(const name of ['getLiveEdges','listBundles','getSelectedParts','selectParts','getLayout','setLayout','setDisplay','captureView','getMemory','compareChanges']){
+  publicApi[name]=async(input={})=>{
+   requireReady()
+   if(!session)throw Error('表示の準備中です。')
+   return session.commands[name](input)
+  }
  }
  Object.defineProperty(window,'PRISMD',{value:Object.freeze(publicApi),enumerable:false})
 }
@@ -588,137 +659,249 @@ const artFile=document.createElement('input')
 artButton.id='openArt'
 pinButton.id='pinArt'
 const artTitle=persistent?'この作業の References に設定画をコピーします':'このモデルに手元の設定画を表示します。アプリを閉じると元に戻ります'
-restoreArt.textContent=persistent?'関連付けを解除':'元に戻す'
-restoreArt.title=persistent?'保存した画像を残してモデルとの関連付けを外します':'元の設定画に戻します'
 restoreArt.id='restoreArt'
 artFile.type='file'
 artFile.accept='image/png,image/jpeg,image/webp'
 artFile.hidden=true
-panels[1].el.querySelector('.heading .push').after(artButton,pinButton,restoreArt,artFile)
-function displayLocalArt(model){
- const b=panels[1],owner=artOwner(model),art=customArt(owner)
- if(!art){
-  if(b.reference)clearPanel(b)
-  return list()
+// An image never needs a third WebGL renderer. Closing A leaves its drawing
+// usable, including edits to the association, while its mesh is unloaded.
+const drawing=document.createElement('section')
+drawing.id='viewArt'
+drawing.className='reference'
+drawing.innerHTML='<div class="heading">'+icon('image')+'<b>設定画</b><div class="push"></div><button id="moveArt" aria-label="設定画の位置を変更">'+icon('between-vertical-start')+'</button><button class="closePane" title="設定画を閉じる" aria-label="設定画を閉じる">'+icon('x')+'</button></div><div class="stage"><div class="msg"></div></div><div class="stats"></div>'
+$('#views').append(drawing)
+const reference={el:drawing,stage:drawing.querySelector('.stage'),msg:drawing.querySelector('.msg'),stats:drawing.querySelector('.stats'),letter:'設定画',reference:true}
+const artTools=document.createElement('div')
+artTools.className='artTools'
+artTools.append(artButton,pinButton,restoreArt,artFile)
+reference.stats.before(artTools)
+const showViews=setupViewpoints({angles:$('#angles'),heading:drawing.querySelector('.heading'),onChange:angle})
+function visiblePanels(){
+ return [...models,reference].filter(p=>!p.el.hidden&&!p.separate)
+}
+const popouts=setupPopouts({views:$('#views'),refresh:layout,toast,redraw:requestRender})
+function selectedModel(p){
+ if(!p.el.hidden)return p.missing?null:p.a
+ return p.savedId&&(items.find(a=>a.id===p.savedId)||files.find(a=>a.id===p.savedId))
+}
+function syncDrawing(){
+ const p=reference
+ const model=selectedModel(panels[0])
+ const pinnedOwner=artOwner(model)
+ const temporary=!!customArt(standalone)
+ const owner=temporary?standalone:pinnedOwner,art=customArt(owner)
+ const assigned=directionsOf(pinnedOwner)
+ for(const key of localArt.get(standalone.id)?.keys()||[])assigned.add(key)
+ showViews(viewpoint.key,assigned)
+ if(drawing.hidden){
+  p.stage.querySelector('img')?.remove()
+  p.a=p.artId=null
+  return
  }
- if(readPin()!==false)setPin(owner.id)
- // Reuse the element while its drawing is unchanged to avoid flicker.
- let img=b.reference&&b.stage.querySelector('img')
+ const locked=readPin()!==false,foreign=!!owner&&!temporary&&owner.id!==model?.id
+ p.a=art?owner:null
+ p.artId=assigned.size?owner?.id:null
+ const heading=p.el.querySelector('.heading b')
+ heading.textContent=heading.title=art?art.name:'設定画'
+ artButton.hidden=false
+ artButton.title=viewpoint.name+'　'+(!model?'一時表示します。画像は作業フォルダにコピーしません':foreign?'別の画像を選んで A に関連付け、固定もその画像に切り替えます':artTitle)
+ const label=(foreign||temporary)&&model?'A用の画像を選択':art?'設定画を変更':'設定画を開く'
+ if(artButton.textContent!==label)artButton.innerHTML=icon('image-plus')+label
+ restoreArt.hidden=!art||!!foreign
+ restoreArt.textContent=temporary?'一時画像を外す':persistent?'関連付けを解除':'元に戻す'
+ restoreArt.title=viewpoint.name+'の画像だけを外します。保存済みのファイルは残ります。'
+ pinButton.hidden=!assigned.size||temporary||!p.artId||!model
+ const pin=locked?'固定中':'固定'
+ if(pinButton.textContent!==pin)pinButton.innerHTML=icon(locked?'pin-off':'pin')+pin
+ pinButton.title=locked?'固定を外し、A のモデルごとの設定画に戻す':'A を切り替えてもこの画像を表示する'
+ pinButton.setAttribute('aria-pressed',String(locked))
+ let img=p.stage.querySelector('img')
+ if(!art){
+  img?.remove()
+  p.msg.textContent=viewpoint.name+'の設定画をここにドロップ'
+  p.stats.textContent=assigned.size?assigned.size+' / 10 方向を登録済み':model?(panels[0].el.hidden?'関連付け先　'+title(model):'PNG・JPEG・WebP'):'モデル未選択のため、このタブに一時表示します'
+  return
+ }
+ if(locked&&!temporary)setPin(owner.id)
  if(!img||img.getAttribute('src')!==art.url){
-  clearPanel(b)
+  img?.remove()
   img=new Image()
   img.src=art.url
-  b.stage.append(img)
+  p.stage.append(img)
  }
  img.alt=art.name
- img.dataset.localName=persistent?decodeURIComponent(owner.pic):art.name
- b.a=model
- b.artId=owner.id
- b.reference=true
- b.digest=panels[0].digest
- b.stats.textContent=persistent?'設定画　｜　References に保存済み':'手元の設定画　｜　このウィンドウのみ'
- list()
+ img.dataset.localName=persistent&&!temporary?decodeURIComponent(art.url.split('?')[0]):art.name
+ p.msg.textContent=''
+ p.stats.textContent=assigned.size+' / 10 方向　'+(temporary?'一時表示中　このタブのみ':foreign?'固定元　'+title(owner):panels[0].el.hidden?'関連付け先　'+title(owner):persistent?'References に保存済み':'このウィンドウのみ')
 }
 pinButton.onclick=()=>{
- const [a,b]=panels
- if(transferring||!a.a||!b.reference||repairing||solo)return
- setPin(readPin()===false?b.artId:false)
- displayLocalArt(a.a)
+ const p=reference
+ if(transferring||!p.artId||p.artId===standalone.id)return
+ setPin(readPin()===false?p.artId:false)
+ list()
 }
-function forgetArt(id){
- const art=localArt.get(id)
- if(art)URL.revokeObjectURL(art.url)
- localArt.delete(id)
+function forgetArt(id,key){
+ const drawings=localArt.get(id)
+ if(!drawings)return
+ for(const [direction,art] of drawings){
+  if(key&&key!==direction)continue
+  URL.revokeObjectURL(art.url)
+  drawings.delete(direction)
+ }
+ if(!drawings.size)localArt.delete(id)
 }
-artButton.onclick=()=>artFile.click()
-artFile.onchange=async()=>{
- const file=artFile.files[0],model=panels[0].a,token=panels[1].token
- artFile.value=''
- if(!file||!model||repairing)return
+function rememberArt(id,key,art){
+ forgetArt(id,key)
+ if(!localArt.has(id))localArt.set(id,new Map())
+ localArt.get(id).set(key,art)
+}
+let fileView
+artButton.onclick=()=>{fileView=viewpoint;artFile.click()}
+artFile.onchange=()=>{openDrawing(artFile.files[0],fileView||viewpoint);artFile.value='';fileView=null}
+artFile.oncancel=()=>fileView=null
+let drawingRequest=0
+async function openDrawing(file,view=viewpoint){
+ if(!file)return
+ if(transferring)return toast('読み込みが終わってから設定画を開いてください')
+ const model=selectedModel(panels[0]),request=++drawingRequest
+ if(drawing.hidden)setOpen(reference,true)
  if(!['image/png','image/jpeg','image/webp'].includes(file.type))return toast('PNG・JPEG・WebPを選んでください')
  const img=new Image(),url=URL.createObjectURL(file)
  img.src=url
  try{await img.decode()}catch{URL.revokeObjectURL(url);return toast('画像を開けませんでした')}
- if(token!==panels[1].token||model!==panels[0].a||repairing||solo)return URL.revokeObjectURL(url)
+ if(request!==drawingRequest||model!==selectedModel(panels[0])||drawing.hidden)return URL.revokeObjectURL(url)
+ if(!model){
+  rememberArt(standalone.id,view.key,{url,name:file.name})
+  return list()
+ }
  if(persistent){
   URL.revokeObjectURL(url)
-  return changeReference(model,file)
+  return changeReference(model,file,view)
  }
- forgetArt(model.id)
- localArt.set(model.id,{url,name:file.name})
+ forgetArt(standalone.id,view.key)
+ rememberArt(model.id,view.key,{url,name:file.name})
  repin(model)
- displayLocalArt(model)
+ list()
 }
-async function changeReference(model,file){
+async function changeReference(model,file,view=viewpoint){
  if(transferring)return
  transferring=true
  artButton.disabled=restoreArt.disabled=pinButton.disabled=true
  try{
   if(file){
-   await importFile(file,model.id)
+   await importFile(file,model.id,view.key)
+   forgetArt(standalone.id,view.key)
    repin(model)
-  }else if(await api('workspace',{action:'detach',model:model.id})!==true)throw Error('設定画を解除できませんでした')
+  }else if(await api('workspace',{action:'detach',model:model.id,view:view.key})!==true)throw Error('設定画を解除できませんでした')
   await library()
-  toast(file?'設定画を References に保存しました':'設定画を解除しました。画像は References に残っています')
+  toast(file?view.name+'の設定画を References に保存しました':view.name+'の設定画を解除しました。画像は References に残っています')
  }catch(e){toast(e.message)}
  finally{transferring=false;artButton.disabled=restoreArt.disabled=pinButton.disabled=false}
 }
 restoreArt.onclick=()=>{
- const model=panels[0].a
+ if(customArt(standalone)){forgetArt(standalone.id,viewpoint.key);return list()}
+ const model=selectedModel(panels[0])
  if(!model||restoreArt.hidden)return
  if(persistent)return changeReference(model)
- forgetArt(model.id)
- compareSource(model)
+ forgetArt(model.id,viewpoint.key)
+ list()
 }
 function angle(j){
- const p=panels[active],c=p.cam
- c.position.set(...[[0,0,5],[5,0,0],[-5,0,0],[0,0,-5],[0,5,.0001]][j])
+ viewpoint=views[j]
+ const p=models[active],c=p.cam
+ c.position.set(...viewpoint.position)
  p.orbit.target.set(0,0,0);c.zoom=1
  c.updateProjectionMatrix();p.orbit.update();p.dirty=true;mirror(p)
- $('#angles').querySelectorAll('button').forEach((b,i)=>b.classList.toggle('on',i===j))
+ syncDrawing()
+ lucide.createIcons({root:artTools})
 }
-$('#angles').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>angle(i))
 $('#reset').onclick=()=>angle(0)
-$('#link').onclick=()=>{linked=!linked;$('#link').classList.toggle('on',linked);mirror(panels[active])}
-$('#spin').onclick=()=>{spin=!spin;spinLast=null;$('#spin').classList.toggle('on',spin);requestRender()}
+$('#link').onclick=()=>{linked=!linked;$('#link').classList.toggle('on',linked);$('#link').setAttribute('aria-pressed',String(linked));mirror(models[active])}
+$('#spin').onclick=()=>{spin=!spin;spinLast=null;$('#spin').classList.toggle('on',spin);$('#spin').setAttribute('aria-pressed',String(spin));requestRender()}
 $('#swap').onclick=()=>{const [a,b]=panels.map(p=>p.a);panels[0].load(b);panels[1].load(a)}
-function layout(s){
- solo=s;panels.forEach((p,i)=>p.el.hidden=s&&i!=active)
- document.body.classList.toggle('repairing',repairing)
- for(const id of ['save','swap','link'])$('#'+id).hidden=!repairing
- for(const [id,on] of [['single',solo],['double',!solo&&!repairing],['repairMode',repairing]]){
-  $('#'+id).classList.toggle('on',on)
-  $('#'+id).setAttribute('aria-pressed',String(on))
+function layout(){
+ const visible=visiblePanels()
+ $('#closedViews').hidden=!!visible.length
+ $('#views').dataset.count=visible.length
+ arrangement.refresh()
+ for(const p of [...models,reference]){
+  const button=p.toggle,open=!p.el.hidden
+  button.setAttribute('aria-pressed',String(open))
+  button.setAttribute('aria-expanded',String(open))
+  button.classList.toggle('on',open)
+  button.title=p.letter+(p.separate?' を元の画面に戻す':open?' を閉じる':' を開く')
  }
- panels[1].el.querySelector('.letter').disabled=!repairing
- mirror(panels[active])
+ $('#addView').disabled=models.length===letters.length
+ $('#addView').title=models.length===letters.length?'モデル画面は最大 '+letters.length+' 枚です':letters[models.length]+' を追加'
+ // CV and the inspection dialog compare A with the image when B is closed.
+ comparison[1]=panels[1].el.hidden&&!drawing.hidden?reference:panels[1]
  list()
  requestRender()
 }
-$('#single').onclick=()=>{
- const chosen=panels[active].a||panels[0].a
- repairing=false
- pick(0)
- clearPanel(panels[1])
- layout(true)
- if(chosen&&(panels[0].a!==chosen||panels[0].reference))panels[0].load(chosen)
+function setOpen(p,open,restore=true){
+ if(p.el.hidden===!open)return
+ const wasActive=models[active]
+ p.el.hidden=!open
+ if(!open&&p!==reference){
+  p.savedId=p.a?.id
+  p.el.querySelector('.modelMenu').open=false
+  clearPanel(p)
+ }
+ if(p!==reference){
+  if(open)pick(p.i)
+  else if(wasActive===p)pick(models.find(m=>!m.el.hidden)?.i??0)
+ }
+ if(!models.some(m=>!m.el.hidden)&&spin)$('#spin').click()
+ layout()
+ if(open&&p!==reference){
+  if(wasActive!==p&&!wasActive.el.hidden)mirror(wasActive)
+  if(restore&&p.savedId){
+   const old=items.find(a=>a.id===p.savedId)||files.find(a=>a.id===p.savedId)
+   if(old)p.load(old)
+   else toast('前回のモデルが見つかりません。ライブラリから選んでください')
+  }
+ }
+ if(open)p.el.scrollIntoView({block:'nearest',inline:'nearest'})
 }
-$('#double').onclick=()=>compareSource(panels[active].a||panels[0].a)
-$('#repairMode').onclick=()=>{
- if(repairing)return
- repairing=true
- clearPanel(panels[1])
- pick(panels[0].a?1:0)
- layout(false)
- toast('A・Bの欄を選び、ライブラリからモデルを開いてください')
+function toggleFor(p,button){
+ popouts.bind(p)
+ p.toggle=button
+ button.setAttribute('aria-controls',p.el.id)
+ button.onclick=()=>p.separate?popouts.dock(p):setOpen(p,p.el.hidden)
 }
-$('#search').oninput=list
+toggleFor(panels[0],$('#toggleA'))
+toggleFor(panels[1],$('#repairMode'))
+toggleFor(reference,$('#double'))
+drawing.querySelector('.closePane').onclick=()=>setOpen(reference,false)
+function addPane(){
+ const closed=models.find(p=>p.el.hidden)
+ if(closed)return setOpen(closed,true)
+ if(models.length<letters.length)return $('#addView').click()
+ if(drawing.hidden)return setOpen(reference,true)
+ const separate=models.find(p=>p.separate)||reference
+ popouts.dock(separate)
+}
+const arrangement=setupLayout({views:$('#views'),bar:$('#bar'),pref,visiblePanels,detach:popouts.detach,addPane,toast})
+function ensurePanel(index){
+ if(!Number.isInteger(index)||index<0||index>=letters.length)throw Error('配置先は A〜F を選んでください。')
+ while(models.length<=index){
+  const p=new Panel(models.length),button=document.createElement('button')
+  p.el.hidden=true
+  models.push(p)
+  button.id='toggle'+p.letter
+  button.textContent=p.letter
+  $('#addView').before(button)
+  toggleFor(p,button)
+ }
+ return models[index]
+}
+$('#addView').onclick=()=>{
+ if(models.length<letters.length)setOpen(ensurePanel(models.length),true)
+}
 function setScope(next){
- if(filter!=='hidden'&&filter!=='local')lastScope=filter
  filter=next
  groups.clear()
- $('#search').value=''
- for(const b of document.querySelectorAll('nav button')){
+ for(const b of document.querySelectorAll('nav [data-filter]')){
   const on=b.dataset.filter===filter
   b.classList.toggle('on',on)
   b.setAttribute('aria-pressed',String(on))
@@ -726,7 +909,7 @@ function setScope(next){
  list()
  $('#list').scrollTop=0
 }
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>setScope(b.dataset.filter))
+document.querySelectorAll('nav [data-filter]').forEach(b=>b.onclick=()=>setScope(b.dataset.filter))
 $('#menu').onclick=()=>document.body.classList.toggle('hide')
 const compact=matchMedia('(max-width:920px)')
 let wideHidden=document.body.classList.contains('hide')
@@ -750,34 +933,44 @@ async function addModels(selected){
   if(names.length){
    await library()
    const added=names.map(name=>items.find(a=>a.id===name)).filter(Boolean)
-   setScope('local')
-   if(repairing&&added.length>1){pick(0);panels[1].load(added[1])}
-   if(added.length)selectModel(added[0])
+   byDate=true
+   setScope('all')
+   placeImported(added)
    if(innerWidth<=920)document.body.classList.add('hide')
   }
-  toast(errors.length?(errors.length+'件を追加できませんでした　'+errors[0]):names.length+'件を Models に保存しました')
+  toast(errors.length?(errors.length+'件を追加できませんでした　'+errors[0]):names.length+'件を'+(directModels?'作業フォルダ':' Models ')+'に保存しました')
  }catch{toast('作業フォルダを読み込めませんでした。保存先を確認してください')}
  finally{transferring=false;open.disabled=false;open.lastChild.textContent='モデルを追加'}
+}
+function placeImported(added){
+ const targets=models.filter(p=>!p.el.hidden)
+ if(added.length>1&&targets.length>1){
+  pick(targets[0].i)
+  targets.forEach((p,i)=>{if(added[i])p.load(added[i])})
+ }else if(added.length)place(added[0],active)
 }
 function local(fs){
  let added=Array.from(fs).filter(f=>/\.(glb|fbx|vrm)$/i.test(f.name)).map(f=>({id:f.name+'-'+f.lastModified,file:f,name:f.name,type:'local',ext:f.name.split('.').pop().toUpperCase(),size:f.size,url:'local'}))
  if(!added.length)return toast('GLB・FBX・VRM を選んでください')
  if(persistent)return addModels(added.map(a=>a.file))
  files=[...added,...files.filter(f=>!added.some(a=>a.id===f.id))]
- if(repairing&&added.length>1){layout(false);pick(0);panels[1].load(added[1])}
- selectModel(added[0]);$('#search').value='';$('nav button').click()
+ placeImported(added);setScope('all')
 }
 $('#open').onclick=()=>$('#file').click()
 $('#file').onchange=e=>{local(e.target.files);e.target.value=''}
 window.ondragover=e=>e.preventDefault();window.ondrop=e=>{
  e.preventDefault()
- if(document.querySelector('dialog[open]')||switching||transferring||selectionSaving||savingAdoption)return toast('ダイアログを閉じ、保存や切り替えが終わってから追加してください')
- local(e.dataTransfer.files)
+ if(document.querySelector('dialog[open]')||switching||transferring||selectionSaving)return toast('ダイアログを閉じ、保存や切り替えが終わってから追加してください')
+ const dropped=e.dataTransfer.files
+ if(dropped.length===1&&dropped[0].type.startsWith('image/'))return openDrawing(dropped[0])
+ const target=models.find(p=>p.el.contains(e.target))
+ if(target)pick(target.i)
+ local(dropped)
 }
 if(persistent){
  $('#open').lastChild.textContent='モデルを追加'
  $('#open').title='選んだ GLB・FBX・VRM を作業フォルダの Models にコピーします'
- $('#localModels').title='この作業の Models にあるファイルを更新順で表示'
+ $('#localModels').title='フォルダ内を更新の新しい順に並べ替え'
 }
 onLibraryChange(()=>scheduleRefresh())
 let refreshTimer,stateTimer,retry=0,reading=false,revision,ready=false
@@ -830,8 +1023,8 @@ async function library(auto=false){
  items=next
  items.sort((a,b)=>Number(!!b.url)-Number(!!a.url))
  list()
- await Promise.all(panels.map(async p=>{
-  if(!p.a||p.a.file||p.i&&!repairing)return
+ await Promise.all(models.map(async p=>{
+  if(!p.a||p.a.file||p.el.hidden)return
   const a=items.find(x=>x.id===p.a.id)
   if(!a?.url&&(p.missing||p.a.url)){
    if(!p.missing)missingModel(p,a)
@@ -845,24 +1038,37 @@ async function library(auto=false){
   }
   if(p.a?.id!==a.id)return
   p.a=a;p.heading()
-  if(!repairing&&panels[1].reference)panels[1].a=a
   if(!p.root&&p.stage.querySelector('img')&&a.pic)p.stage.querySelector('img').src=thumbnail(a)
  }))
  if(request!==libraryRequest)return count
- // The pinned drawing may have changed even when A did not.
- const [a]=panels
- if(a.a&&!a.missing&&!repairing&&!solo)displayLocalArt(a.a)
- else list()
+ list()
  return count
 }
-setupReview({$,panels,title,toast,request:input=>api('review',input)})
-setupVision({panels})
+const review=setupReview({$,panels:comparison,reference,visiblePanels,title,toast,request:input=>api('review',input)})
+difference=setupModelDiff({panels,bar:$('#bar'),toast,lite})
+memoryDialog(models)
+session=workbench({models,reference,ensure:ensurePanel,items:()=>items,project,pref,api,toast,lite,layout,arrangement,popouts,review,difference,angle,pick,setOpen,
+ state:()=>({active:letters[active],linked,spin,view:viewpoint.key,pin:readPin(),sidebar:!document.body.classList.contains('hide')}),
+ configure(data){
+  if(data.view)viewpoint=views.find(v=>v.key===data.view)||views[0]
+  if(data.pin===false||data.pin===null||typeof data.pin==='string')setPin(data.pin)
+  if(typeof data.sidebar==='boolean'&&!compact.matches){
+   wideHidden=!data.sidebar
+   document.body.classList.toggle('hide',wideHidden)
+  }
+  if(typeof data.linked==='boolean'&&data.linked!==linked)$('#link').click()
+  if(typeof data.spin==='boolean'&&data.spin!==spin)$('#spin').click()
+ },
+})
+setupVision({panels:comparison})
+$('#inspectionOpen').insertAdjacentHTML('afterbegin',icon('scan-search'))
+$('#visionOpen').insertAdjacentHTML('afterbegin',icon('scan-eye'))
 $('#reviewEditor').addEventListener('close',requestRender)
-document.addEventListener('visibilitychange',()=>spinLast=null)
+document.addEventListener('visibilitychange',()=>{spinLast=null;requestRender()})
 $('#save').onclick=async()=>{
  if(selectionSaving)return
  const picked=panels.map(p=>({p,a:p.a,token:p.token,digest:p.digest,ok:savable(p)}))
- if(picked.some(x=>!x.a||x.a.file))return toast('Models フォルダに保存後、「ローカル」から開いてください')
+ if(picked.some(x=>!x.a||x.a.file))return toast('作業フォルダに保存後、ライブラリから開いてください')
  if(picked.some(x=>!x.ok))return toast('2つの3Dモデルの読み込みが完了し、最新の状態になってから保存してください')
  selectionSaving=true
  try{
@@ -879,15 +1085,15 @@ $('#save').onclick=async()=>{
  finally{selectionSaving=false}
 }
 $('#exit').onclick=async()=>{
- if(transferring||selectionSaving||savingAdoption)return toast('保存・取り込みの処理中です。完了してから終了してください')
+ if(transferring||selectionSaving)return toast('保存・取り込みの処理中です。完了してから終了してください')
  const b=$('#exit')
  b.disabled=true
- try{await api('exit')}catch{b.disabled=false;return toast('終了できませんでした。このタブを閉じて PRISM-D を終了してください')}
+ try{await session.save();await api('exit')}catch{b.disabled=false;return toast('終了できませんでした。このタブを閉じて PRISM-D を終了してください')}
  spin=false
  document.body.innerHTML='<h3>PRISM-D を終了しました。タブを閉じてください。</h3>';window.close()
 }
 const hasTemporaryFiles=()=>files.length||localArt.size
-const canSwitch=()=>ready&&!transferring&&!selectionSaving&&!savingAdoption
+const canSwitch=()=>ready&&!transferring&&!selectionSaving
 const startProject=setupProjects({$,toast,hasTemporaryFiles,canSwitch})
 {
  const dialog=$('#previewDialog'),busy='読み込みや保存が終わってから切り替えてください'
@@ -896,7 +1102,7 @@ const startProject=setupProjects({$,toast,hasTemporaryFiles,canSwitch})
   $('#qualityState').textContent='軽量プレビュー中'
   $('#previewToggle').textContent='通常品質に戻す'
   $('#previewTitle').textContent='通常品質に戻しますか？'
-  $('#previewText').textContent='元の解像度のテクスチャで読み込み直します。CV・検証・採用・比較の保存も使えるようになります。'
+  $('#previewText').textContent='元の解像度のテクスチャで読み込み直します。CV・検証・比較の保存も使えるようになります。'
   $('#previewConfirm').textContent='通常品質で開く'
   for(const id of ['visionOpen','inspectionOpen','save']){$('#'+id).disabled=true;$('#'+id).title=liteBlocked}
  }
@@ -923,23 +1129,25 @@ function turn(p,now){
 }
 function render(now){
  frame=0
- const p=panels[active],turning=spin&&p.root&&!p.el.hidden&&!$('#reviewEditor').open
+ const p=models[active],turning=spin&&p.root&&!p.el.hidden&&!$('#reviewEditor').open
  if(turning)turn(p,now)
  else spinLast=null
- for(const p of panels)if(p.vrm?.swaying&&!p.el.hidden&&!p.reference){
+ for(const p of models)if(p.vrm?.swaying&&!p.el.hidden&&!p.reference){
   // The springs move every frame; they stand still during inspections.
   p.vrm.tick(now)
   requestRender()
  }
- for(const p of panels)if(p.dirty&&!p.el.hidden&&p.root&&!p.reference){
+ for(const p of models)if(p.dirty&&!p.el.hidden&&p.root&&!p.reference){
   if(p.toonRig.visible)p.toonRig.quaternion.copy(p.cam.quaternion)
   p.r.render(p.scene,p.cam);p.dirty=false
  }
  if(turning)requestRender()
 }
+setupRubric()
 icons();pick(0);requestRender()
 async function start(){
  if(!await startProject())return
+ if(directModels)$('#open').title='選んだモデルを作業フォルダ直下にコピーします'
  if(!host){
   await heartbeat()
   setTimeout(watchLocal,2200)
@@ -948,12 +1156,18 @@ async function start(){
  await library()
  ready=true
  const startupItems=items.filter(listed)
- layout(false)
+ layout()
  setScope('all')
- if(!localStorage[pref('astraBlank')]&&startupItems.length){
+ restoring=true
+ let restored=false
+ try{restored=await session.start()}catch(error){console.warn(error);toast('前回の画面を復元できませんでした。')}finally{restoring=false}
+ if(!restored&&!localStorage[pref('astraBlank')]&&startupItems.length){
   const first=startupItems.find(a=>a.id===localStorage[pref('panel0')])||startupItems[0]
-  await compareSource(first)
+  await panels[0].load(first)
+  angle(0)
  }
+ session.schedule()
+ setupDesktop({project,api:window.PRISMD,chooseEngine:engine=>workspaceDialog('engine',{engine})})
 }
 try{await start()}catch{
  ready=true

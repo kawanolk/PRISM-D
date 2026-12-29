@@ -140,6 +140,43 @@ fn unicode_project_names_are_normalized() {
 }
 
 #[test]
+fn model_tags_are_project_local_durable_and_non_destructive() -> anyhow::Result<()> {
+    let (_tmp, s, base) = setup();
+    let key = create(&s, "タグ")?["id"].as_str().unwrap().to_owned();
+    for id in [ROOT, &key] {
+        import(&s, id, "v.glb", "", &glb("tag"))?;
+    }
+    let save = |id: &str, tags: Value| {
+        s.request(
+            "workspace",
+            &key,
+            json!({"action":"tags","id":id,"tags":tags}),
+        )
+    };
+    assert_eq!(save("v.glb", json!(["初稿", " 髪 ", "初稿"]))?, true);
+    let fresh = Store::new(base.clone())?;
+    assert_eq!(
+        fresh.request("library", &key, Value::Null)?[0]["tags"],
+        json!(["初稿", "髪"])
+    );
+    assert!(fresh.request("library", ROOT, Value::Null)?[0]["tags"].is_null());
+    assert!(rejected(&save("../unknown.glb", json!(["x"]))));
+    assert!(rejected(&save("v.glb", json!(["x".repeat(37)]))));
+    assert!(s.asset(&["Projects", "タグ", "PrismTags.json"]).is_err());
+    assert_eq!(save("v.glb", json!([]))?, true);
+    assert!(fresh.request("library", &key, Value::Null)?[0]["tags"].is_null());
+    let file = base.join("Projects/タグ/PrismTags.json");
+    fs::write(&file, "broken")?;
+    assert!(rejected(&save("v.glb", json!(["初稿"]))));
+    assert_eq!(fs::read_to_string(file)?, "broken");
+    assert_eq!(
+        fresh.request("library", &key, Value::Null)?[0]["id"],
+        "v.glb"
+    );
+    Ok(())
+}
+
+#[test]
 fn vrm_files_are_models() {
     let (_t, s, base) = setup();
     let made = create(&s, "Avatar").unwrap();
@@ -291,6 +328,213 @@ fn missing_project_never_writes_root() {
     let mut after = Vec::new();
     snapshot(&base, &mut after);
     assert_eq!(before, after);
+}
+
+#[test]
+fn picker_projects_survive_restart_without_exposing_a_path_based_http_operation(
+) -> anyhow::Result<()> {
+    let (temp, store, base) = setup();
+    let parent = temp.path().join("別の 保存先");
+    fs::create_dir(&parent)?;
+    let project = store.create_at(&parent, "制作")?;
+    let key = project["id"].as_str().unwrap();
+    let folder = parent.join("制作");
+    assert_eq!(project["external"], true);
+    assert_eq!(project["direct"], false);
+    assert_eq!(project["name"], "制作");
+    assert_eq!(
+        fs::canonicalize(project["path"].as_str().unwrap())?,
+        fs::canonicalize(&folder)?
+    );
+    assert!(folder.join("Models").is_dir());
+    assert!(store.create_at(&parent, "制作").is_err());
+    assert!(store.create_at(&parent, "../child").is_err());
+    assert_eq!(store.open_at(&folder, true)?, project);
+    assert_eq!(store.open_at(&base, true)?["id"], "");
+    assert!(store.open_at(&base.join("Models"), true).is_err());
+    let internal = create(&store, "内部")?;
+    let existing = base.join("Projects/内部");
+    assert_eq!(store.open_at(&existing, true)?, internal);
+    assert_eq!(internal["external"], false);
+    for action in ["open_at", "create_at", "openAt", "createAt"] {
+        let reply = store.request(
+            "workspace",
+            "",
+            json!({"action":action,"path":parent,"name":"bad"}),
+        )?;
+        assert_eq!(reply, false);
+    }
+    assert!(!parent.join("bad").exists());
+    let glb = glb("model");
+    import(&store, key, "base.glb", "", &glb)?;
+    assert_eq!(fs::read(folder.join("Models/base.glb"))?, glb);
+    drop(store);
+
+    let reopened = Store::new(base.clone())?;
+    let list = reopened.request("workspace", "", json!({"action":"list"}))?;
+    assert!(list.as_array().unwrap().contains(&project));
+    assert_eq!(
+        reopened.request("workspace", key, json!({"action":"info"}))?,
+        project
+    );
+    let row = first_row(&reopened, key);
+    assert_eq!(row["url"], format!("Work/{key}/Models/base.glb"));
+    assert_eq!(
+        fs::read(reopened.asset(&["Work", key, "Models", "base.glb"])?)?,
+        glb
+    );
+    assert!(reopened
+        .asset(&[
+            "Work",
+            internal["id"].as_str().unwrap(),
+            "Models",
+            "base.glb"
+        ])
+        .is_err());
+    assert_eq!(reopened.ai_models("")?, json!([]));
+    let readonly = Store::ai_readonly(&base)?;
+    assert_eq!(readonly.ai_model_info(key, "base.glb")?["format"], "GLB");
+    assert!(readonly.create_at(&parent, "bad").is_err());
+    assert!(readonly.open_at(&parent, true).is_err());
+    Ok(())
+}
+
+#[test]
+fn direct_models_links_adoption_review_and_inspection_share_one_virtual_root() -> anyhow::Result<()>
+{
+    let (temp, store, base) = setup();
+    let folder = temp.path().join("作業 一式");
+    fs::create_dir_all(folder.join("v 2"))?;
+    let data = glb("body");
+    fs::write(folder.join("v 2/原型.glb"), &data)?;
+    let opened = store.open_at(&folder, true)?;
+    let key = opened["id"].as_str().unwrap();
+    assert_eq!(opened["direct"], true);
+    assert_eq!(store.open_at(&folder, false)?, opened);
+    assert!(!folder.join("Models").exists());
+    let stamp = store.request("ping", key, Value::Null)?;
+    for excluded in ["References", "ReviewNotes", "cache", "Projects", ".git"] {
+        fs::create_dir_all(folder.join(excluded))?;
+        fs::write(folder.join(excluded).join("hidden.glb"), &data)?;
+        assert!(store
+            .asset(&["Work", key, "Models", excluded, "hidden.glb"])
+            .is_err());
+    }
+    assert_eq!(store.request("ping", key, Value::Null)?, stamp);
+    let id = "v 2/原型.glb";
+    let png = png_bytes();
+    import(&store, key, "drawing.png", id, &png)?;
+    let row = first_row(&store, key);
+    assert_eq!(row["id"], id);
+    assert_eq!(
+        row["url"],
+        format!(
+            "Work/{key}/Models/v%202/{}",
+            urlencoding::encode("原型.glb")
+        )
+    );
+    assert_eq!(row["pic"], format!("Work/{key}/References/drawing.png"));
+    assert_eq!(
+        fs::read(store.asset(&["Work", key, "References", "drawing.png"])?)?,
+        png
+    );
+    assert!(store
+        .asset(&["Work", key, "Models", "..", "hidden.glb"])
+        .is_err());
+    assert_eq!(
+        fs::read(store.asset(&["Work", key, "Models", "v 2", "原型.glb"])?)?,
+        data
+    );
+    let pick = json!({"id":id,"fileVersion":row["fileVersion"],"sha256":sha(&data)});
+    assert_eq!(store.request("selection", key, json!([pick, pick]))?, true);
+    let adopt = json!({"id":id,"action":"adopt","expected":null,"fileVersion":row["fileVersion"]});
+    assert_eq!(store.request("adopt", key, adopt)?, true);
+    let record: Value = serde_json::from_slice(&fs::read(folder.join("Adopted.json"))?)?;
+    assert_eq!(
+        record[format!("model:{id}")]["file"],
+        format!("Work/{key}/Models/{id}")
+    );
+    let saved=store.request("review",key,json!({
+        "action":"save","panels":[{"id":id,"name":"原型"}],"comment":"確認","marks":[],
+        "image":format!("data:image/png;base64,{}",base64::engine::general_purpose::STANDARD.encode(&png))
+    }))?;
+    let rel = saved["path"].as_str().unwrap();
+    assert!(rel.starts_with(&format!("Work/{key}/ReviewNotes/")));
+    assert_eq!(
+        fs::read(store.asset(&rel.split('/').collect::<Vec<_>>())?)?,
+        png
+    );
+    assert_eq!(
+        store.request("review", key, json!({"action":"list"}))?[0],
+        saved
+    );
+    let readonly = Store::ai_readonly(&base)?;
+    assert_eq!(readonly.ai_models(key)?.as_array().unwrap().len(), 1);
+    assert_eq!(readonly.ai_model_info(key, id)?["format"], "GLB");
+    assert_eq!(
+        store.request("workspace", key, json!({"action":"detach","model":id}))?,
+        true
+    );
+    assert!(first_row(&store, key).get("pic").is_none());
+    let next = glb("new");
+    import(&store, key, "second.glb", "", &next)?;
+    assert_eq!(fs::read(folder.join("second.glb"))?, next);
+    assert!(!folder.join("Models").exists());
+    assert!(!base.join("Adopted.json").exists());
+    assert!(names(&base.join("ReviewNotes")).is_empty());
+    Ok(())
+}
+
+#[test]
+fn layout_choice_is_persistent_and_invalid_files_are_never_overwritten() -> anyhow::Result<()> {
+    let (temp, store, _) = setup();
+    let parent = temp.path();
+    let empty = parent.join("empty");
+    let models = parent.join("with models");
+    fs::create_dir(&empty)?;
+    fs::create_dir_all(models.join("Models"))?;
+    assert_eq!(store.open_at(&empty, true)?["direct"], true);
+    assert_eq!(store.open_at(&models, true)?["direct"], false);
+    for (i, invalid) in [
+        "Project.json",
+        "Selection.json",
+        "Adopted.json",
+        "cache",
+        "Models",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let folder = parent.join(i.to_string());
+        fs::create_dir(&folder)?;
+        fs::write(folder.join(invalid), "broken")?;
+        assert!(store.open_at(&folder, true).is_err());
+        assert_eq!(fs::read_to_string(folder.join(invalid))?, "broken");
+        assert_eq!(names(&folder).len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn external_project_marker_cannot_be_replaced_or_duplicated() -> anyhow::Result<()> {
+    let (temp, store, base) = setup();
+    let work = store.create_at(temp.path(), "External")?;
+    let key = work["id"].as_str().unwrap();
+    let folder = temp.path().join("External");
+    let duplicate = temp.path().join("Duplicate");
+    fs::create_dir(&duplicate)?;
+    let marker = folder.join("Project.json");
+    fs::copy(&marker, duplicate.join("Project.json"))?;
+    assert!(store.open_at(&duplicate, false).is_err());
+    assert_eq!(names(&duplicate).len(), 1);
+    set_project_id(&folder, "00000000000000000000000000000000");
+    assert!(store.request("library", key, Value::Null).is_err());
+    assert!(store.open_at(&folder, false).is_err());
+    assert!(store.stage(key, "bad.glb", "", 100).is_err());
+    copy_dir(&duplicate, &base.join("Projects/Copy"));
+    assert!(store.request("library", key, Value::Null).is_err());
+    assert!(store.stage(key, "bad.glb", "", 100).is_err());
+    Ok(())
 }
 
 #[test]
@@ -603,6 +847,181 @@ fn named_legacy_cache() {
 }
 
 #[test]
+fn ten_views_persist_independently_in_direct_workspaces() -> anyhow::Result<()> {
+    const VIEWS: [&str; 10] = [
+        "front",
+        "left",
+        "right",
+        "back",
+        "top",
+        "bottom",
+        "frontLeft",
+        "frontRight",
+        "backRight",
+        "backLeft",
+    ];
+    let (temp, store, base) = setup();
+    let work = temp.path().join("設定画");
+    let model = "試作/base.glb";
+    fs::create_dir_all(work.join("試作"))?;
+    fs::write(work.join(model), glb("body"))?;
+    let opened = store.open_at(&work, true)?;
+    let key = opened["id"].as_str().unwrap();
+    let png = png_bytes();
+    let refs = work.join("References");
+    let read_index = || -> anyhow::Result<Value> {
+        Ok(serde_json::from_slice(&fs::read(refs.join("index.json"))?)?)
+    };
+    import(&store, key, "front.png", model, &png)?;
+    assert_eq!(read_index()?[model], "front.png");
+    let mut pending = Vec::new();
+    for view in &VIEWS[1..] {
+        let upload =
+            store.stage_view(key, &format!("{view}.png"), model, view, png.len() as u64)?;
+        upload.fill(&mut &png[..])?;
+        pending.push(upload);
+    }
+    // Finish in reverse order; each completion must merge with the latest set.
+    for upload in pending.into_iter().rev() {
+        store.finish(upload)?;
+    }
+    drop(store);
+    let store = Store::new(base)?;
+    let row = first_row(&store, key);
+    assert_eq!(row["references"].as_object().unwrap().len(), 10);
+    for view in VIEWS {
+        let picture = &row["references"][view];
+        let name = format!("{view}.png");
+        assert_eq!(picture["name"], name);
+        assert_eq!(picture["url"], format!("Work/{key}/References/{name}"));
+        assert!(!picture["version"].as_str().unwrap().is_empty());
+        assert_eq!(
+            fs::read(store.asset(&["Work", key, "References", &name])?)?,
+            png
+        );
+    }
+    assert_eq!(row["referenceFile"], "front.png");
+    assert_eq!(row["pic"], row["references"]["front"]["url"]);
+    assert_eq!(row["picVersion"], row["references"]["front"]["version"]);
+
+    let ping = || store.request("ping", key, Value::Null);
+    let stamp = ping()?;
+    let mut other = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut other, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&[0, 0, 0, 255])?;
+        writer.finish()?;
+    }
+    fs::write(refs.join("backRight.png"), &other)?;
+    assert_ne!(
+        ping()?,
+        stamp,
+        "non-primary view participates in automatic refresh"
+    );
+    let changed = first_row(&store, key);
+    assert_ne!(
+        changed["references"]["backRight"]["version"],
+        row["references"]["backRight"]["version"]
+    );
+    assert_eq!(changed["picVersion"], row["picVersion"]);
+
+    // A new left view has the same source filename as the front view.
+    let replacement = store.stage_view(key, "front.png", model, "left", other.len() as u64)?;
+    replacement.fill(&mut &other[..])?;
+    let saved = store.finish(replacement)?;
+    assert_ne!(saved["name"], "front.png");
+    assert_eq!(fs::read(refs.join("front.png"))?, png);
+    assert_eq!(fs::read(refs.join("left.png"))?, png);
+    assert_eq!(
+        first_row(&store, key)["references"]["left"]["name"],
+        saved["name"]
+    );
+
+    store.request("workspace", key, json!({"action":"detach","model":model}))?;
+    let after = first_row(&store, key);
+    assert_eq!(after["references"].as_object().unwrap().len(), 9);
+    assert!(after["references"].get("front").is_none());
+    assert_eq!(after["referenceFile"], saved["name"]);
+    store.request(
+        "workspace",
+        key,
+        json!({"action":"detach","model":model,"view":"left"}),
+    )?;
+    assert_eq!(first_row(&store, key)["referenceFile"], "right.png");
+    assert_eq!(fs::read(refs.join(saved["name"].as_str().unwrap()))?, other);
+    assert!(!work.join("Models").exists());
+    Ok(())
+}
+
+#[test]
+fn views_reject_unknown_keys_and_never_publish_untrusted_paths() -> anyhow::Result<()> {
+    let (_temp, store, base) = setup();
+    let model = "base.glb";
+    let png = png_bytes();
+    import(&store, ROOT, model, "", &glb("model"))?;
+    let refs = base.join("References");
+    let index = refs.join("index.json");
+    fs::write(refs.join("legacy.png"), &png)?;
+    fs::write(&index, json!({model:"legacy.png"}).to_string())?;
+    let before = fs::read(&index)?;
+    assert_eq!(
+        first_row(&store, ROOT)["references"]["front"]["name"],
+        "legacy.png"
+    );
+    for view in ["", "Left", "front/left", "../right", "diagonal"] {
+        assert!(store
+            .stage_view(ROOT, "new.png", model, view, png.len() as u64)
+            .is_err());
+        assert!(rejected(&store.request(
+            "workspace",
+            ROOT,
+            json!({"action":"detach","model":model,"view":view})
+        )));
+    }
+    assert!(rejected(&store.request(
+        "workspace",
+        ROOT,
+        json!({"action":"detach","model":model,"view":null})
+    )));
+    assert_eq!(fs::read(&index)?, before);
+    let added = store.stage_view(ROOT, "top.png", model, "top", png.len() as u64)?;
+    added.fill(&mut &png[..])?;
+    store.finish(added)?;
+    store.request(
+        "workspace",
+        ROOT,
+        json!({"action":"detach","model":model,"view":"top"}),
+    )?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&index)?)?[model],
+        "legacy.png"
+    );
+    fs::write(base.join("outside.png"), &png)?;
+    fs::write(
+        &index,
+        json!({model:{
+            "front":"../outside.png","left":"..\\outside.png","right":"index.json",
+            "back":"missing.png","top":"top.png","diagonal":"legacy.png"
+        }})
+        .to_string(),
+    )?;
+    let row = first_row(&store, ROOT);
+    assert_eq!(row["references"].as_object().unwrap().len(), 1);
+    assert_eq!(row["referenceFile"], "top.png");
+    assert!(store.asset(&["References", "../outside.png"]).is_err());
+    fs::write(
+        &index,
+        json!({model:{"front":false,"left":"legacy.png"}}).to_string(),
+    )?;
+    let before = published(&base);
+    assert!(rejected(&import(&store, ROOT, "new.png", model, &png)));
+    assert_eq!(published(&base), before);
+    Ok(())
+}
+
+#[test]
 fn named_project_association_and_detach() {
     let (_t, s, base) = setup();
     assert!(!rejected(&s.request(
@@ -831,6 +1250,57 @@ fn save_review(s: &Store, image: String) -> anyhow::Result<Value> {
             "image": image,
         }),
     )
+}
+
+#[test]
+fn review_keeps_open_slots_and_drawing_in_display_order() {
+    let (_t, s, base) = setup();
+    let png = base64::engine::general_purpose::STANDARD.encode(png_bytes());
+    let save = |panels: &Value| {
+        s.request(
+            "review",
+            ROOT,
+            json!({
+                "action": "save",
+                "panels": panels,
+                "comment": "配置の確認",
+                "marks": [],
+                "image": format!("data:image/png;base64,{png}"),
+            }),
+        )
+    };
+    for order in [
+        vec!["A", "B"],
+        vec!["設定画"],
+        vec!["F", "設定画", "C"],
+        vec!["A", "C", "設定画", "B", "D", "E", "F"],
+    ] {
+        let panels: Value = order
+            .iter()
+            .map(|&letter| {
+                if letter == "設定画" {
+                    json!({"letter": letter, "id": "A.glb", "type": "image", "name": letter})
+                } else {
+                    json!({"letter": letter, "id": format!("{letter}.glb"), "type": "model", "name": letter})
+                }
+            })
+            .collect();
+        let saved = save(&panels).unwrap();
+        assert_eq!(saved["models"], json!(order));
+        let note = base
+            .join("ReviewNotes")
+            .join(saved["id"].as_str().unwrap())
+            .join("Note.json");
+        let stored: Value = serde_json::from_slice(&fs::read(note).unwrap()).unwrap();
+        assert_eq!(stored["panels"], panels);
+    }
+    assert!(rejected(&save(&json!([]))));
+    let extra = vec![json!({"id": "a", "name": "x"}); 8];
+    assert!(rejected(&save(&json!(extra))));
+    let history = s
+        .request("review", ROOT, json!({"action": "list"}))
+        .unwrap();
+    assert_eq!(history.as_array().unwrap().len(), 4);
 }
 
 #[test]
