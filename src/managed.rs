@@ -218,7 +218,7 @@ impl Drop for Session {
     }
 }
 
-pub fn run_mcp(dir: &Path, project: Option<&str>) -> Result<()> {
+pub fn run_mcp(dir: &Path, project: Option<&str>, reviewer: bool) -> Result<()> {
     use std::sync::mpsc::{sync_channel, RecvTimeoutError};
     thread::scope(|scope| {
         let (send, receive) = sync_channel::<(String, Value)>(0);
@@ -247,7 +247,7 @@ pub fn run_mcp(dir: &Path, project: Option<&str>) -> Result<()> {
                 }
             }
         });
-        crate::mcp::run(move |method, input| {
+        crate::mcp::run(reviewer, move |method, input| {
             send.send((method.to_string(), input))
                 .context("MCP セッション終了")?;
             result.recv().context("MCP 応答なし")?

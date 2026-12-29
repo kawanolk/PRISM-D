@@ -4,6 +4,10 @@ use super::*;
 use std::ops::Deref;
 
 const REGISTRY: &str = "ExternalProjects.json";
+// Internal projects are discovered by scanning Projects/. Keep the exclusion
+// list outside those folders so removing one never mutates any project files.
+const REMOVED: &str = "RemovedProjects.json";
+const BAD_REMOVED: &str = "一覧から外した作業フォルダの記録を読み込めません。";
 const BAD_REGISTRY: &str = "外部の作業フォルダの登録を読み込めません。";
 const CONFLICT: &str = "作業フォルダを特定できません。移動や複製がないか確認してください。";
 const BAD_MARKER: &str = "Project.json が不正です。元のファイルを確認してください。";
@@ -196,17 +200,87 @@ impl Store {
         (work.id == key && work.registration() == *entry).then_some(work)
     }
 
-    pub(super) fn list_workspaces(&self) -> Result<Value> {
+    fn removed(&self) -> Result<Map<String, Value>> {
+        let entries = load(&self.base.join(REMOVED), BAD_REMOVED)?;
+        if entries
+            .iter()
+            .any(|(id, value)| !is_id(id) || value.as_bool() != Some(true))
+        {
+            return Err(refuse(BAD_REMOVED));
+        }
+        Ok(entries)
+    }
+
+    pub(super) fn ensure_listed(&self, key: &str) -> Result<()> {
+        if self.removed()?.contains_key(key) {
+            return Err(refuse(
+                "一覧から外した作業です。作業フォルダ一覧から戻してください。",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_listed(&self, key: &str, restore: bool) -> Result<Value> {
+        if !is_id(key) {
+            return Err(refuse("標準ライブラリや不明な作業は変更できません。"));
+        }
+        let mut entries = self.registrations()?;
+        let count = self.internal()?.iter().filter(|w| w.id == key).count();
+        match (count, entries.contains_key(key)) {
+            (0, true) if !restore => {
+                // Do not touch the external folder. Even an offline drive can
+                // be forgotten. The native picker must authorize it again.
+                entries.remove(key);
+                write_json(&self.base.join(REGISTRY), &Value::Object(entries))?;
+            }
+            (1, false) => {
+                let mut removed = self.removed()?;
+                if restore != removed.contains_key(key) {
+                    return Err(refuse("作業一覧が変わりました。開き直してください。"));
+                }
+                if restore {
+                    removed.remove(key);
+                } else {
+                    removed.insert(key.to_owned(), Value::Bool(true));
+                }
+                write_json(&self.base.join(REMOVED), &Value::Object(removed))?;
+            }
+            _ => return Err(refuse(CONFLICT)),
+        }
+        Ok(Value::Bool(true))
+    }
+
+    pub(super) fn list_workspaces(&self, manage: bool) -> Result<Value> {
         let mut listed = self.internal()?;
+        let removed = self.removed()?;
+        let mut extra = Vec::new();
+        listed.retain(|work| {
+            if !removed.contains_key(&work.id) {
+                return true;
+            }
+            if manage {
+                let mut row = work.describe();
+                row["removed"] = Value::Bool(true);
+                extra.push(row);
+            }
+            false
+        });
         let entries = self.registrations()?;
-        listed.extend(
-            entries
-                .iter()
-                .filter_map(|(id, entry)| self.external(id, entry)),
-        );
+        for (id, entry) in &entries {
+            if let Some(work) = self.external(id, entry) {
+                listed.push(work);
+            } else if manage {
+                let path = Path::new(entry["path"].as_str().unwrap_or_default());
+                extra.push(
+                    json!({"id":id, "name":path.file_name().unwrap_or_default().to_string_lossy(),
+                    "path":entry["path"],"external":true,"unavailable":true}),
+                );
+            }
+        }
         listed.sort_by(|a, b| b.created.cmp(&a.created));
         let mut out = vec![self.root().describe()];
         out.extend(listed.iter().map(Workspace::describe));
+        out.extend(extra);
         Ok(Value::Array(out))
     }
 
@@ -222,7 +296,10 @@ impl Store {
             // Reserve an external ID even while its drive is disconnected.
             // A copied marker in Projects must never take over that ID.
             match (first, matches.next(), self.registrations()?.get(key)) {
-                (Some(work), None, None) => work,
+                (Some(work), None, None) => {
+                    self.ensure_listed(key)?;
+                    work
+                }
                 (None, None, Some(entry)) => {
                     self.external(key, entry).ok_or_else(|| refuse(CONFLICT))?
                 }
@@ -368,6 +445,11 @@ impl Store {
             if external && !entries.contains_key(&work.id) {
                 entries.insert(work.id.clone(), registration);
                 write_json(&self.base.join(REGISTRY), &Value::Object(entries))?;
+            } else if !external && existing {
+                let mut removed = self.removed()?;
+                if removed.remove(&work.id).is_some() {
+                    write_json(&self.base.join(REMOVED), &Value::Object(removed))?;
+                }
             }
             Ok(())
         })();

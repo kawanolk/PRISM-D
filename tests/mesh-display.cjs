@@ -10,9 +10,20 @@ const js = text => import('data:text/javascript;base64,'+Buffer.from(text).toStr
 const worker = js(read('mesh-worker.js'))
 const three = pathToFileURL(path.join(__dirname,'..','node_modules/three/build/three.module.js')).href
 const parts = 'data:text/javascript;base64,'+Buffer.from(read('parts.js').replace("'three'",JSON.stringify(three))).toString('base64')
-const display = js(read('mesh-display.js').replace("'three'",JSON.stringify(three)).replace("'./parts.js'",JSON.stringify(parts)))
+const checker = 'data:text/javascript;base64,'+Buffer.from(read('uv-checker.js').replace("'three'",JSON.stringify(three))).toString('base64')
+const display = js(read('mesh-display.js').replace("'three'",JSON.stringify(three)).replace("'./parts.js'",JSON.stringify(parts)).replace("'./uv-checker.js'",JSON.stringify(checker)))
 const square = [0,0,0, 1,0,0, 1,1,0, 0,1,0]
 const triangles = [0,1,2,0,2,3]
+
+test('UV checker accepts only available WebGL channels and the four repeat levels',async()=>{
+  const {checkerSettings}=await import(checker)
+  const current={uvChannel:'uv',checkerRepeat:1}
+  const check=input=>checkerSettings(['uv','uv1','uv4'],current,input)
+  assert.deepEqual(check(),current)
+  assert.deepEqual(check({uvChannel:'uv1',checkerRepeat:4}),{uvChannel:'uv1',checkerRepeat:4})
+  for(const uvChannel of ['uv0','uv2','uv4','normal',null])assert.throws(()=>check({uvChannel}),/UV/)
+  for(const checkerRepeat of [0,3,16,'4',null,Infinity])assert.throws(()=>check({checkerRepeat}),/格子/)
+})
 
 test('the estimated count and retained wire edges agree, with or without an index', async () => {
   const {topology} = await worker, {wireIndices} = await display

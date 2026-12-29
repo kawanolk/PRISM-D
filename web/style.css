@@ -296,8 +296,17 @@ article{container-type:inline-size;container-name:viewer}
 .workLinks button{font-size:12px;color:var(--ui-blue);padding:6px}
 .workActions{justify-content:flex-end;margin-top:22px}
 .workPrimary{padding:9px 14px}
-#projectList{margin-top:8px;max-height:min(250px,36vh);overflow:auto;scrollbar-width:thin;border:1px solid;border-radius:8px;padding:4px}
-#projectList button{width:100%;justify-content:space-between;text-align:left;font-size:13px;font-weight:500;padding:11px 10px}
+#projectList,#removedProjectList{margin-top:8px;max-height:min(250px,36vh);overflow:auto;scrollbar-width:thin;border:1px solid var(--ui-line-strong);border-radius:8px;padding:4px}
+.projectRow{display:flex;gap:4px;align-items:center}
+.projectRow+.projectRow{margin-top:3px}
+#projectList button:not(.forgetWork){width:100%;justify-content:space-between;text-align:left;font-size:13px;font-weight:500;padding:11px 10px}
+#projectList .forgetWork,#removedProjectList .restoreWork{flex:none;font-size:12px;padding:8px;color:var(--ui-muted)}
+#projectList .forgetWork:hover:enabled{color:var(--ui-rose);background:var(--ui-rose-fill)}
+#restoreFolders{margin-top:14px;font-size:13px}
+#restoreFolders summary{color:var(--ui-primary);cursor:pointer}
+#removedProjectList{max-height:20vh}
+#removedProjectList span{flex:1;overflow-wrap:anywhere;padding:6px 10px}
+#removedProjectList .restoreWork{color:var(--ui-primary)}
 #projectList button span{white-space:normal;overflow-wrap:anywhere;line-height:1.5}
 #projectList [aria-current] span{color:var(--ui-text)}
 #views .emptyWork{display:grid;justify-items:center;gap:10px;max-width:300px;margin:0 18px}

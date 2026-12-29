@@ -9,6 +9,7 @@ import {setupLayout} from './layout.js'
 import {setupPopouts} from './popout.js'
 import {setupDesktop} from './desktop.js'
 import {setupRubric} from './rubric.js'
+import {reviewRequest} from './review-api.js'
 import {project,pref,host,workspaceDialog,directModels,api,onLibraryChange,setupProjects,importFile,persistent,switching,lite,switchQuality} from './project.js'
 import {libraryTree} from './library.js'
 import {setupProposal,libraryPlan} from './proposal.js'
@@ -279,7 +280,8 @@ function mirror(p){
 const modes=[
  ['palette','質感'],['box','形状'],['triangle','三角','三角形ワイヤーフレーム'],['bone','骨格'],
  ['image','法線'],['sun','凹凸'],['grid-2x2','四角','推定四角形ワイヤーフレーム'],
- ['swatch-book','色分け','パーツの束ごとに色分け'],['unfold-horizontal','UV','UV展開図']
+ ['swatch-book','色分け','パーツの束ごとに色分け'],['unfold-horizontal','UV','UV展開図'],
+ ['grid-3x3','UV格子','立体に UV 格子を貼り、伸び・うねり・ねじれを確認']
 ]
 // Frees a model that is no longer shown. `images` holds the bitmaps that only
 // this load decoded, including those no material ended up using.
@@ -404,7 +406,7 @@ class Panel{
  name.title=name.textContent=title(this.a)
  this.el.querySelector('small').textContent=this.reference?'PNG':this.a.ext||(this.a.pic?'画像':'情報のみ')
  }
- mode(j){
+ mode(j,options){
  if(!this.root)return
  if(j==3&&!this.bones){toast('このモデルにはボーンがありません');return}
  if((j===4||j===5)&&!this.normalMaps){toast('このモデルには法線マップがありません');return}
@@ -415,7 +417,7 @@ class Panel{
  this.buttons.forEach((b,k)=>{b.classList.toggle('on',k===j);b.setAttribute('aria-pressed',String(k===j))})
  if(this.helper)this.helper.visible=j===3
  this.dirty=true
- if(!this.display.show(j))this.root.traverse(m=>{
+ if(!this.display.show(j,options))this.root.traverse(m=>{
   if(m.isMesh)m.material=j>3?this.normalView(m.userData.original,j>4?'relief':'normal'):[m.userData.original,this.clay,this.wire,this.ghost][j]
  })
  this.display.applySelection()
@@ -524,6 +526,7 @@ class Panel{
  // A writer can briefly leave the new file incomplete. Keep the previous
  // scene and controls intact until parsing and validation have succeeded.
  const previousMode=updating&&this.root?this.current:null
+ const previousChecker=previousMode===9?this.display.checkerOptions():undefined
  // Share only byte-equivalent attributes with another panel. The old live
  // update path must leave these shared buffers untouched.
  const peer=models.find(p=>p!==this&&p.root&&p.a?.url===a.url&&p.a.id===a.id&&p.a.fileVersion===a.fileVersion)
@@ -569,7 +572,7 @@ class Panel{
  }
  this.msg.textContent='';this.el.querySelector('.modes').hidden=false;this.canvas.hidden=false;this.size()
  this.display.loaded()
- this.mode(previousMode!=null&&!this.buttons[previousMode]?.disabled&&(previousMode!==3||bones)&&(![4,5].includes(previousMode)||normals.size)?previousMode:textures.size?0:1)
+ this.mode(previousMode!=null&&!this.buttons[previousMode]?.disabled&&(previousMode!==3||bones)&&(![4,5].includes(previousMode)||normals.size)?previousMode:textures.size?0:1,previousChecker)
  this.busy=this.missing=false;this.ready=a
  list();session?.schedule()
  }catch(e){
@@ -629,6 +632,9 @@ document.addEventListener('pointerdown',event=>{
  }
  const publicApi={
   version:1,
+  setReviewCharacter({character,criteria}) {
+   return reviewRequest('save',{character,criteria})
+  },
   async proposeLibrary(input){
    requireReady()
    return libraryPlan(items.filter(listed),input,directModels)

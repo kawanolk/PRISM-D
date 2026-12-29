@@ -959,6 +959,38 @@ async function checkBrowser(base,dataDir){
   assert.equal(await css('aside','backgroundColor'),'rgb(246, 248, 255)','library surface')
   assert(requested.has('/loaders.js'),'requests recorded')
   assert.deepEqual(loaded([...FBX_MODULES,...GLTF_MODULES]),[],'no model loader at startup')
+  // Unlisting a workspace must leave its folder untouched and switch the
+  // current tab to the root. A browser can re-list internal workspaces by ID.
+  const workName='一覧の確認'
+  const currentWork=n=>p.waitForFunction(expected=>document.title===expected+' · PRISM-D'&&
+    typeof window.__prismFlush==='function',n)
+  await p.click('#newWork')
+  await p.fill('#projectName',workName)
+  await p.click('#freshConfirm')
+  await currentWork(workName)
+  const markerPath=path.join(dataDir,'Projects',workName,'Project.json')
+  const markerText=fs.readFileSync(markerPath,'utf8')
+  const workRow='.projectRow[data-work-id="'+JSON.parse(markerText).id+'"]'
+  const removeWork='#projectList '+workRow+' .forgetWork'
+  await p.click('#switchWork')
+  await p.waitForSelector(removeWork)
+  assert.equal(await p.locator('#projectList [data-work-id=""] .forgetWork').count(),0)
+  await p.click(removeWork)
+  assert.match(await p.locator('#forgetPath').textContent(),/一覧の確認/)
+  await p.click('#forgetCancel')
+  assert(await p.locator(removeWork).isVisible())
+  await p.click(removeWork)
+  await p.click('#forgetConfirm')
+  await currentWork('標準ライブラリ')
+  await p.click('#switchWork')
+  await p.click('#restoreFolders summary')
+  assert.equal(await p.locator(removeWork).count(),0)
+  await p.click('#removedProjectList '+workRow+' .restoreWork')
+  await p.waitForSelector(removeWork)
+  assert.equal(await p.locator('#currentProject').textContent(),'標準ライブラリ')
+  await p.click('#closeFolder')
+  assert.equal(fs.readFileSync(markerPath,'utf8'),markerText)
+  log('workspace cancellation, removal and restore by ID ok')
   await p.click('#viewA .closePane')
   await p.setInputFiles('#viewArt input[type=file]',{name:'先に画像.png',mimeType:'image/png',buffer:png(16,16,[60,130,190])})
   await p.waitForSelector('#viewArt img:visible')

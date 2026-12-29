@@ -308,8 +308,9 @@ fn post(state: &State, mut req: Request, parts: &[String]) {
                 None => status(req, 503),
             }
         }
-        "workspace" | "adopt" | "review" | "selection" => {
+        "workspace" | "adopt" | "review" | "selection" | "grading" => {
             let limit: usize = match op.as_str() {
+                "grading" => 1 << 20,
                 "review" => 24 << 20,
                 "workspace" => 64 << 10,
                 _ => 8 << 10,

@@ -1,11 +1,13 @@
 // The host supplies paths for display only. Never run the registration command.
-export function connectionText({command, directory, blender, angelo}, client, project) {
+export function connectionText({command, directory, blender, angelo}, client, project, reviewer = false) {
   const args = ['--mcp', '--data-dir', directory]
   if (project) args.push('--project', project)
-  if (blender) args.push('--blender-exe',blender)
-  if (angelo) args.push('--angelo-exe',angelo)
-  if (client === 'json') return JSON.stringify({mcpServers: {'prism-d': {command, args}}}, null, 2)
-  const prefix = client === 'codex' ? 'codex mcp add prism-d -- ' : 'claude mcp add --transport stdio --scope user prism-d -- '
+  if (reviewer) args.push('--reviewer')
+  if (!reviewer && blender) args.push('--blender-exe',blender)
+  if (!reviewer && angelo) args.push('--angelo-exe',angelo)
+  const name = reviewer ? 'prism-d-reviewer' : 'prism-d'
+  if (client === 'json') return JSON.stringify({mcpServers: {[name]: {command, args}}}, null, 2)
+  const prefix = (client === 'codex' ? 'codex mcp add ' : 'claude mcp add --transport stdio --scope user ') + name + ' -- '
   return prefix + [command, ...args].map(s => "'" + s.replaceAll("'", "''") + "'").join(' ')
 }
 
@@ -23,6 +25,7 @@ function setupConnection(original, project, chooseEngine) {
     </div>
     <p id="connectHelp"></p>
     <label id="projectChoice"><input type="checkbox">現在の作業だけに接続する</label>
+    <label id="reviewerChoice"><input type="checkbox">審査AI専用にする（採点のみ）</label>
     <details class="engines">
       <summary>Blender・Angelo と連携する（任意）</summary>
       <p>信頼できる制作アプリを指定してください。AI が作業内の .blend を開き、確認用 GLB や修正済みのコピーを作成できるようになります。</p>
@@ -37,6 +40,7 @@ function setupConnection(original, project, chooseEngine) {
   document.body.append(dlg)
   const field = dlg.querySelector('textarea'), choice = dlg.querySelector('input')
   const status = dlg.querySelector('#connectStatus')
+  const reviewer = dlg.querySelector('#reviewerChoice input')
   let client = 'codex'
   dlg.querySelector('#projectChoice').hidden = !project
   const buttons = dlg.querySelectorAll('[data-client]')
@@ -49,8 +53,12 @@ function setupConnection(original, project, chooseEngine) {
     dlg.querySelector('#connectHelp').textContent = client === 'json'
       ? 'お使いの MCP クライアントの設定に prism-d を追加してください。既存の接続は残してください。'
       : '対応する CLI が入った PowerShell で次のコマンドを一度実行し、新しいセッションで prism_status を呼び出します。'
-    field.value = connectionText(config, client, choice.checked ? project : '')
-    status.textContent = '接続した AI はモデル情報の取得、A・B の切り替え、カメラ操作、検査ができます。'
+    dlg.querySelector('.engines').hidden = reviewer.checked
+    field.value = connectionText(config, client, choice.checked ? project : '', reviewer.checked)
+    status.textContent = reviewer.checked
+      ? '審査担当のセッションでは prism-d-reviewer だけを有効にしてください。合格基準・判定・赤ペン履歴・制作連携は使えません。'
+      : '接続した AI はモデル情報の取得、表示切替、検査、審査項目の設定、合否判定ができます。'
+    if (reviewer.checked) dlg.querySelector('#connectHelp').textContent = '独立審査用の接続です。新しいセッションで prism_review_brief を呼び出します。'
   }
   for(const button of dlg.querySelectorAll('[data-engine]')){
     const engine=button.dataset.engine, originalText=button.textContent
@@ -69,6 +77,7 @@ function setupConnection(original, project, chooseEngine) {
   }
   for (const button of buttons) button.onclick = () => { client = button.dataset.client; refresh() }
   choice.onchange = refresh
+  reviewer.onchange = refresh
   dlg.querySelector('#copyConnection').onclick = async () => {
     try {
       await navigator.clipboard.writeText(field.value)
@@ -87,6 +96,7 @@ function setupConnection(original, project, chooseEngine) {
 // The Windows host supplies a request UUID. A job's input.id is a separate,
 // longer-lived inspection ID. Browser and CLI sessions have no IPC endpoint.
 const methods = new Set([
+  'setReviewCharacter',
   'proposeLibrary', 'loadModel', 'listParts', 'getCamera', 'setCamera',
   'submit', 'getResults', 'cancel', 'inspect',
   'getLiveEdges','listBundles','selectParts','getSelectedParts','getLayout','setLayout',

@@ -34,7 +34,36 @@ pub fn call(dir: &Path, project: Option<&str>, method: &str, input: Value) -> Re
             input == json!({}),
             "検査基準の取得には引数を指定できません。"
         );
-        return Ok(serde_json::from_str(include_str!("../web/rubric.json"))?);
+        return Store::review_rules();
+    }
+    if matches!(
+        method,
+        "reviewBrief" | "judgeReview" | "listReviewCharacters"
+    ) {
+        let mut args = input;
+        args["action"] = json!(match method {
+            "reviewBrief" => "brief",
+            "judgeReview" => "judge",
+            _ => "list",
+        });
+        if method != "listReviewCharacters" && args.get("character").is_none_or(|v| v == "") {
+            return Store::review_sheet(&args, &[]);
+        }
+        let status = if project.is_none() {
+            match session_info(dir)? {
+                Some(info) => Some(request(&info, &json!({"method":"status"}))?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let key = match status.as_ref() {
+            Some(value) => value["project"]
+                .as_str()
+                .context("作業が開いてから再試行してください。")?,
+            None => project.unwrap_or(""),
+        };
+        return Store::ai_readonly(dir)?.grading(key, &args);
     }
     let method = if method == "getSelectedEdges" && input["source"] == "editor" {
         "getLiveEdges"
@@ -101,6 +130,7 @@ pub fn is_view_method(name: &str) -> bool {
     matches!(
         name,
         "proposeLibrary"
+            | "setReviewCharacter"
             | "getLiveEdges"
             | "present"
             | "listBundles"

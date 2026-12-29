@@ -18,13 +18,13 @@ const temp=path.resolve(os.tmpdir())
 const live=new Set()
 
 function triangle(){
- const positions=Buffer.from(new Float32Array([-1,-1,0,1,-1,0,0,1,0]).buffer)
+ const positions=Buffer.from(new Float32Array([-1,-1,0,1,-1,0,0,1,0,0,0,1,0,0.5,1]).buffer)
  const text=JSON.stringify({
   asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{name:'Panel',mesh:0}],
-  meshes:[{name:'Panel',primitives:[{attributes:{POSITION:0},material:0}]}],
+  meshes:[{name:'Panel',primitives:[{attributes:{POSITION:0,TEXCOORD_0:1},material:0}]}],
   materials:[{name:'Blue',doubleSided:true,pbrMetallicRoughness:{baseColorFactor:[.14,.28,.9,1]}}],
-  buffers:[{byteLength:positions.length}],bufferViews:[{buffer:0,byteLength:positions.length}],
-  accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[-1,-1,0],max:[1,1,0]}]
+  buffers:[{byteLength:positions.length}],bufferViews:[{buffer:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:24}],
+  accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[-1,-1,0],max:[1,1,0]},{bufferView:1,componentType:5126,count:3,type:"VEC2"}]
  })
  const json=Buffer.from(text.padEnd(Math.ceil(text.length/4)*4))
  const words=(...values)=>Buffer.from(new Uint32Array(values).buffer)
@@ -109,7 +109,7 @@ async function mcp(exe,dir,test){
   assert.equal(init.serverInfo.name,'prism-d')
   send({method:'notifications/initialized',params:{}})
   const names=(await rpc('tools/list',{})).tools.map(t=>t.name)
-  assert.equal(names.length,28)
+  assert.equal(names.length,32)
   for(const name of ['status','get_review_criteria','list_models','model_info','load_model','list_parts','get_camera','propose_library','inspect']){
    assert(names.includes('prism_'+name),name)
   }
@@ -170,6 +170,21 @@ async function desktop(exe,dir){
    const cli=(method,params={})=>JSON.parse(execFileSync(exe,
     ['--data-dir',dir,'--api',method,'--json',JSON.stringify(params)],{windowsHide:true,encoding:'utf8',timeout:12000}))
    assert.equal(cli('status').ready,true)
+   await call('prism_set_review_character',{character:'検査用',criteria:['リボンの重なり','髪']})
+   assert.equal((await call('prism_list_review_characters')).characters[0].name,'検査用')
+   const brief=await call('prism_review_brief',{character:'検査用'})
+   assert.equal(brief.criteria.length,14)
+   assert.doesNotMatch(brief.instruction,/90点|合格条件|判定専任/)
+   assert.match((await call('prism_review_brief',{role:'judge'})).instruction,/90点以上/)
+   {
+   const report=brief.template
+   Object.assign(report,{version:'r1',firstLook:'輪郭に違和感なし',note:'全身は自然'})
+   for(const key in report.scores)report.scores[key]=90
+   for(const key in report.views)report.views[key]='実物を確認'
+   assert((await call('prism_judge_review',{character:'検査用',report})).passed)
+   report.issues=[{severity:'S2',detail:'近接で隙間'}]
+   assert.equal(cli('judgeReview',{character:'検査用',report}).passed,false)
+   }
    assert.equal(cli('modelInfo',{id}).triangles,1)
    const denied=await post(base,'/desktop',{method:'status'})
    await denied.text()
@@ -194,6 +209,10 @@ async function desktop(exe,dir){
    assert(tree.items.some(row=>row.id==='m1:b1'))
    const selected=await call('prism_select_parts',{slot:'a',mode:'solo',ids:['m1:b1'],triangle:0})
    assert.equal(selected.face.indices.length,3)
+   const uv=await call('prism_set_display',{slot:'a',mode:'uvChecker',checkerRepeat:2,uvChannel:'uv'})
+   assert.equal(uv.mode,'uvChecker')
+   assert.equal(uv.selection.channel,'uv')
+   assert.equal(uv.selection.checkerRepeat,2)
    assert.equal((await call('prism_get_selected_parts',{slot:'a'})).face.meshId,'m1')
    await call('prism_set_display',{slot:'a',mode:'triangle',view:'frontLeft'})
    assert.equal((await call('prism_get_layout')).panels[0].mode,'triangle')
@@ -346,7 +365,8 @@ async function main(){
    assert.equal(status.ready,false)
    const rubric=await call('prism_get_review_criteria')
    assert.deepEqual(rubric,require('../web/rubric.json'))
-   assert.equal(rubric.defaultProfile,'views')
+   assert.equal(rubric.defaultProfile,'character')
+   assert.equal((await call('prism_review_brief',{character:'検査用'})).criteria.length,14)
    assert.deepEqual(rubric.profiles.views.criteria,['正面','左45°','右45°','左横','右横'])
    assert.equal(new Set(rubric.profiles.character.criteria).size,11)
    assert.equal(rubric.pass.minimum,90)

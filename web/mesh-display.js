@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {drawObject, partsController, prismSource} from './parts.js'
+import {uvChecker, checkerChannel, checkerSettings} from './uv-checker.js'
 
 // Admission limits apply before copying any arrays. One worker processes
 // one geometry at a time across all panels, including during live reloads.
@@ -95,7 +96,7 @@ const swatch = i => new T.Color().setHSL((0.61 + i * 0.618034) % 1, 0.66, 0.53, 
 
 // Draw actual UV coordinates in bounded batches. Neither a second WebGL
 // context nor a permanent texture atlas is needed for this view.
-function uvView(panel, meshes, channels, saved, parts, changed) {
+function uvView(panel, meshes, channels, saved, parts, changed, initialChannel) {
   const doc = panel.el.ownerDocument, canvas = doc.createElement('canvas')
   const tools = doc.createElement('div')
   canvas.className = 'meshUV'
@@ -106,7 +107,7 @@ function uvView(panel, meshes, channels, saved, parts, changed) {
   for (const key of channels) select.add(new Option(key === 'uv' ? 'UV 0' : 'UV ' + key.slice(2), key))
   panel.stage.append(canvas,tools)
   const context = canvas.getContext('2d')
-  const view = {canvas,channel:channels[0],origin:[0,1],scale:[1,-1],dispose,draw,
+  const view = {canvas,channel:initialChannel,origin:[0,1],scale:[1,-1],dispose,draw,
     snapshot:()=>({channel:view.channel,center:[centerU,centerV],span})}
   let centerU, centerV, span, frame = 0, host, drag
   function fit() {
@@ -231,8 +232,8 @@ function uvView(panel, meshes, channels, saved, parts, changed) {
     observed = size
   })
   observer.observe(panel.stage)
-  if (saved) {
-    select.value = view.channel = saved.channel
+  select.value = initialChannel
+  if (saved && saved.channel === initialChannel) {
     centerU = saved.center[0]; centerV = saved.center[1]; span = saved.span
     draw()
   } else fit()
@@ -285,7 +286,11 @@ export function meshDisplay(panel, {toast}) {
   const entries = new Map(), lines = new Map()
   let controller, meshes = [], channels = [], resultState = 'pending'
   let overlay, uv, savedUV, cleanup = [], ready, textureBytes = 0, exact = false
-  const channel = () => uv?.channel ?? savedUV?.channel ?? channels[0] ?? null
+  let checker, checkerChannels = [], checkerRepeat = 1, selectedChannel
+  const channel = () => uv?.channel ?? selectedChannel ?? channels[0] ?? null
+  const checkerOptions = input => checkerSettings(checkerChannels,{
+    uvChannel:checkerChannels.includes(channel()) ? channel() : checkerChannels[0], checkerRepeat
+  },input)
   const changed = () => panel.el.dispatchEvent(new Event('partchange'))
   const parts = partsController(panel,{meshes:()=>meshes, entries, lines, ready:()=>ready, uv:()=>uv, channel},toast)
   const info = text => {
@@ -298,12 +303,16 @@ export function meshDisplay(panel, {toast}) {
     parts.unpaint()
     overlay?.remove()
     overlay = null
-    if (uv) savedUV = uv.snapshot()
+    if (uv) {
+      savedUV = uv.snapshot()
+      selectedChannel = uv.channel
+    }
     uv?.dispose()
     uv = null
     if (!cleanup.length) return
     for (const mesh of meshes) mesh.material = mesh.userData.original
     for (const dispose of cleanup) dispose()
+    checker = null
     cleanup = []
     lines.clear()
     textureBytes = 0
@@ -315,17 +324,46 @@ export function meshDisplay(panel, {toast}) {
     parts.clear()
     ready = null
     savedUV = null
+    selectedChannel = null
+    checkerRepeat = 1
+    checkerChannels = []
     entries.clear()
     meshes = []
     channels = []
     resultState = 'pending'
   }
-  function show(mode) {
+  function updateChecker(settings) {
+    // Selections may be drawn using a filtered copy of the original mesh.
+    // Restore those bindings first so switching UV sets updates all pieces.
+    const switching = selectedChannel !== settings.uvChannel
+    if (switching) parts.unpaint()
+    selectedChannel = settings.uvChannel
+    checkerRepeat = settings.checkerRepeat
+    checker.apply(settings)
+    if (switching) parts.paint()
+    panel.dirty = true
+    changed()
+  }
+  function show(mode,options) {
+    if (mode === 9 && checker) {
+      if (options) updateChecker(options)
+      return true
+    }
     restore()
     if (mode < 6) return false
     if (mode === 8) {
       if (!channels.length) { toast('このモデルには UV がありません'); panel.mode(1); return true }
-      uv = uvView(panel, meshes, channels, savedUV, parts, changed)
+      uv = uvView(panel, meshes, channels, savedUV, parts, changed, channel())
+      return true
+    }
+    if (mode === 9) {
+      if (!checkerChannels.length) { toast(panel.buttons[9].title); panel.mode(1); return true }
+      // A live reload may have removed the previously selected UV set.
+      const settings = checkerOptions(options && checkerChannels.includes(options.uvChannel) ? options : undefined)
+      selectedChannel = settings.uvChannel
+      checkerRepeat = settings.checkerRepeat
+      checker = uvChecker(panel,meshes,checkerChannels,settings,updateChecker)
+      cleanup.push(checker.dispose)
       return true
     }
     if (mode === 6 && resultState === 'unavailable') {
@@ -382,12 +420,16 @@ export function meshDisplay(panel, {toast}) {
       if (!Number.isInteger(faces) || faces > MAX_FACES) tooLarge = true
       if (!entries.has(g)) entries.set(g,{geometry:g,source:!!prismSource(mesh)})
       for (const name of Object.keys(g.attributes)) {
-        if (/^uv\d*$/.test(name) && g.attributes[name].count >= position.count && !channels.includes(name)) channels.push(name)
+        if (/^uv\d*$/.test(name) && g.attributes[name].itemSize >= 2 && g.attributes[name].count >= position.count && !channels.includes(name)) channels.push(name)
       }
     })
     channels.sort()
     panel.buttons[8].disabled = !channels.length
     panel.buttons[8].title = channels.length ? 'UV展開図' : 'このモデルには UV がありません'
+    checkerChannels = channels.filter(checkerChannel)
+    panel.buttons[9].disabled = !checkerChannels.length
+    panel.buttons[9].title = checkerChannels.length ? '立体に UV 格子を貼り、伸び・うねり・ねじれを確認' :
+      channels.length ? 'UV 格子には UV 0〜3 が必要です' : 'このモデルには UV がありません'
     const stat = document.createElement('span')
     stat.className = 'quadCount'
     exact = meshes.length > 0 && [...entries.values()].every(e=>e.source)
@@ -421,7 +463,7 @@ export function meshDisplay(panel, {toast}) {
   }
   function snapshot() {
     const pose = uv?.snapshot() ?? savedUV
-    return {...parts.snapshot(),channel:channel(),uv:pose ? {...pose,center:[...pose.center]} : null}
+    return {...parts.snapshot(),channel:channel(),checkerRepeat,uv:pose ? {...pose,center:[...pose.center]} : null}
   }
   async function restoreState(state) {
     if (!state || typeof state.mode !== 'string' || !Array.isArray(state.ids) ||
@@ -433,13 +475,20 @@ export function meshDisplay(panel, {toast}) {
       throw Error('UV の記録が不正です。')
     }
     const next = pose ? {channel:pose.channel,center:[...pose.center],span:pose.span} : null
+    const nextChannel = state.channel ?? next?.channel ?? channels[0]
+    const settings = checkerChannels.length ? checkerOptions({
+      uvChannel:checkerChannel(nextChannel) ? nextChannel : checkerChannels[0],checkerRepeat:state.checkerRepeat ?? 1
+    }) : null
     const root = panel.root
     await parts.selectParts(state,true)
     if (!root || root !== panel.root) return
     savedUV = next
+    if (checker) { updateChecker(settings); return }
+    selectedChannel = nextChannel
+    checkerRepeat = settings?.checkerRepeat ?? 1
     if (uv) {
       uv.dispose()
-      uv = uvView(panel,meshes,channels,savedUV,parts,changed)
+      uv = uvView(panel,meshes,channels,savedUV,parts,changed,selectedChannel)
     }
     changed()
   }
@@ -448,9 +497,10 @@ export function meshDisplay(panel, {toast}) {
     for (const {result} of entries.values()) if (result) bytes += result.hidden.byteLength + (result.labels?.byteLength || 0)
     for (const line of lines.values()) bytes += line.bytes * 2
     if (uv) bytes += 4*uv.canvas.width*uv.canvas.height
+    if (checker) bytes += checker.bytes
     return bytes
   }
-  return {loaded, show, clear, get uv(){return uv},
+  return {loaded, show, clear, checkerOptions, get uv(){return uv},
     listBundles:parts.listBundles, selectParts:parts.selectParts, getSelectedParts:parts.getSelectedParts,
     applySelection(){parts.viewChanged(); parts.paint()},
     snapshot, restore:restoreState, memoryBytes, faceVisible:parts.faceVisible,

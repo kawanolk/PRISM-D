@@ -1,38 +1,106 @@
 @layer layout {
-  #rubric {width:min(720px,95vw);padding:0;max-height:92dvh}
+  #rubric {width:min(886px,95vw);padding:0;max-height:92dvh}
   #rubric[open] {display:flex;flex-direction:column}
-  .rubricTop,.rubricBottom {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px}
+  .rubricTop,.rubricBottom,.rubricSelect,.rubricActions {display:flex;align-items:center;gap:8px}
+  .rubricTop,.rubricBottom {justify-content:space-between;padding:12px 22px;gap:16px}
   .rubricTop {border-bottom:1px solid var(--ui-line)}
   .rubricTop h3 {margin:0;font-size:17px}
   .rubricTop h3 svg {color:var(--ui-primary);width:20px;height:20px}
   .rubricBottom {border-top:1px solid var(--ui-line)}
-  #rubricStatus {color:var(--ui-muted);font-size:12px;min-width:0}
-  #rubricStatus textarea {display:block;width:100%}
-  #rubricBody {overflow:auto;scrollbar-width:thin;padding:20px 24px;font-size:13px;line-height:1.65;outline-offset:-2px}
-  #rubricProfiles {display:flex;gap:4px;background:var(--ui-bg);padding:4px;border-radius:10px}
-  #rubricProfiles button {flex:1}
+  .rubricActions {justify-content:flex-end}
+  #rubricStatus {color:var(--ui-muted);font-size:12px;min-width:0;line-height:1.65}
+  #rubricStatus textarea {resize:none;max-height:3.5em}
+  #rubricBody {overflow:auto;scrollbar-width:thin;padding:16px 22px;font-size:13px;line-height:1.6;outline-offset:-2px}
+  #rubric p {margin:5px 0 0;line-height:1.6}
+  #rubric h4 {display:flex;align-items:center;gap:8px;font-size:14px;margin:0}
+  #rubric h4 svg {color:var(--ui-primary)}
+  #rubricProfiles {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;padding:4px;background:var(--ui-bg);border-radius:10px}
+  #rubricProfiles button {padding-inline:4px}
   #rubricProfiles [aria-pressed=true] {background:var(--ui-selected);color:var(--ui-primary)}
-  #rubricItems {display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:14px 0 6px;list-style:none;font-weight:600;font-size:14px}
-  #rubricItems li {display:flex;align-items:center;gap:7px}
-  #rubricItems li::before {content:"";width:5px;height:5px;border-radius:50%;background:var(--ui-blue)}
-  #rubric p {margin:4px 0 0}
-  #rubric h4 {font-size:14px;margin:20px 0 6px}
-  .rubricPass {margin-top:16px;background:var(--ui-bg);padding:12px 16px;border-left:3px solid var(--ui-blue);border-radius:0 9px 9px 0}
-  #rubric .rubricPass h4 {color:var(--ui-primary);font-size:12px;margin:0 0 2px}
-  .rubricPass strong {font-size:15px}
+  .rubricSelect {margin:12px 0 18px}
+  #rubric label {margin:0;padding:0;background:none;border:0;color:var(--ui-text);font-size:13px;font-weight:600}
+  .rubricSelect label {margin-right:5px}
+  #rubric :is(input,select,textarea) {display:block;width:100%;margin:0;background:var(--ui-field);border:1px solid var(--ui-line-strong);border-radius:var(--ui-radius-s);font-size:13px;line-height:1.5;padding:8px 10px;color:var(--ui-text)}
+  #rubric textarea {font-family:inherit;resize:vertical}
+  #rubric select {flex:1;min-width:0;text-overflow:ellipsis}
+  #rubric input[readonly] {background:var(--ui-bg)}
+  .rubricSelect button,.rubricActions button:not(.workPrimary) {color:var(--ui-primary);background:var(--ui-raised);gap:6px}
+  .rubricSelect button:hover:enabled,.rubricActions button:not(.workPrimary):hover:enabled {background:var(--ui-selected)}
+  .rubricSelect button svg {width:15px;height:15px}
+
+  .rubricSummary {display:grid;grid-template-columns:minmax(0,1fr) 295px;gap:24px;margin-bottom:16px}
+  #rubricCount {color:var(--ui-primary);font-weight:600;font-variant-numeric:tabular-nums}
+  #rubricItems,#rubricExtra {list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px;margin:10px 0 0;padding:0}
+  #rubricItems li,#rubricExtra li {display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere;padding:5px 0;border-top:1px solid var(--ui-line)}
+  #rubricItems li::before,#rubricExtra li::before {color:var(--ui-blue);font-size:12px;font-variant-numeric:tabular-nums}
+  #rubricItems {counter-reset:rubric-item}
+  #rubricItems li {counter-increment:rubric-item}
+  #rubricItems li::before {content:counter(rubric-item,decimal-leading-zero)}
+  #rubricExtra li::before {content:"＋"}
+  #rubricAdditional {margin-top:14px}
+  .rubricDirections,.rubricPass {padding:13px 16px;border-radius:var(--ui-radius-m)}
+  .rubricDirections {border:1px solid var(--ui-line)}
+  #rubricViews {display:flex;flex-wrap:wrap;gap:4px 13px;margin:8px 0 0;padding:0;list-style:none;font-weight:600;color:var(--ui-primary)}
+  #rubric .rubricDirections p,#rubric .rubricPass p {font-size:12px}
+  .rubricPass {background:var(--ui-bg);margin-top:10px}
   #rubric dl {display:grid;margin:0;grid-template-columns:max-content 1fr}
-  #rubric dt,#rubric dd {border-bottom:1px solid var(--ui-line);margin:0;padding:9px 0}
-  #rubric dt {padding-right:18px;font-weight:600}
+  #rubric dt,#rubric dd {border-bottom:1px solid var(--ui-line);margin:0;padding:8px 0}
+  #rubric dt {padding-right:16px;font-weight:600}
   #rubric dd {color:var(--ui-muted)}
-  #rubricHistory {margin-top:18px;padding:12px 16px;background:var(--ui-bg);border-radius:8px}
-  #rubricHistory summary {cursor:pointer;color:var(--ui-primary);font-weight:600}
+  #rubricThreshold dt {font-weight:400}
+  #rubricThreshold dd {text-align:right;color:var(--ui-primary);font-weight:700;font-variant-numeric:tabular-nums}
+  #rubric #rubricRules {margin-top:10px}
+
+  #rubric details {border-top:1px solid var(--ui-line)}
+  #rubric details[open] {padding-bottom:16px}
+  #rubric summary {padding:9px 0;cursor:pointer;font-weight:600}
+  #rubric summary::marker {color:var(--ui-blue)}
+  #rubric summary:hover,#rubric details[open] summary {color:var(--ui-primary)}
+  .rubricScales {display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  #rubricScales dt {color:var(--ui-primary)}
+  #rubricScales dd:last-child,#rubricScales dt:last-of-type {border-bottom:none}
+  #rubricProcess h4 {margin-top:12px}
+  #rubricHistory summary {color:var(--ui-muted);font-weight:500}
   #rubricHistory dd {text-align:right;font-variant-numeric:tabular-nums}
+
+  #rubricEditor {padding:0 2px}
+  #rubric :is(#rubricEditor,#rubricDecision) label {margin:12px 0 6px}
+  #rubricEditor .rubricActions,#rubricDecision .rubricActions {margin-top:12px}
+  #rubricEditor #rubricRemove {margin-right:auto;color:var(--ui-rose);background:var(--ui-rose-fill)}
+  #rubricEditor #rubricRemove:enabled:hover {background:var(--ui-rose);color:white}
+  #rubricEditor #rubricEditorStatus {color:var(--ui-rose);font-weight:600;overflow-wrap:anywhere}
+  #rubric #rubricInput {font:13px/1.55 Consolas,monospace}
+  #rubricResult:not(:empty) {margin-top:12px;border-radius:8px;padding:10px 14px;background:var(--ui-raised);overflow-wrap:anywhere}
+  #rubric #rubricResult[data-passed="true"] {color:var(--ui-mint);background:var(--ui-mint-fill)}
+  #rubric #rubricResult[data-passed="false"] {color:var(--ui-rose);background:var(--ui-rose-fill)}
+  #rubricResult ul {margin:4px 0;padding-left:18px}
+
   @media(max-width:840px) {#reviewCriteria span {display:none}}
-  @media(max-width:560px) {
-    #rubricBody,.rubricTop,.rubricBottom {padding:12px 14px}
+  @media(max-width:780px) {
+    .rubricSummary,.rubricScales {grid-template-columns:minmax(0,1fr);gap:12px}
+    .rubricSummary>div:last-child {display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:12px}
+    .rubricPass {margin:0}
+    .rubricBottom {flex-wrap:wrap;gap:8px}
+    .rubricBottom .rubricActions {margin-left:auto}
+  }
+  @media(max-width:680px) {
+    #rubricBody,.rubricTop,.rubricBottom {padding:10px 14px}
+    #rubricProfiles {display:flex;flex-wrap:wrap}
+    #rubricProfiles button {flex:1 0 23%}
+    #rubric .rubricSelect {flex-wrap:wrap}
+    #rubric .rubricSelect label {flex-basis:100%}
+    .rubricSummary>div:last-child {display:block}
+    .rubricPass {margin-top:10px}
     #rubric #rubricChecks {display:block}
     #rubricChecks dt {border:0;padding-bottom:0}
     #rubricChecks dd {padding-top:2px}
-    .rubricBottom {flex-wrap:wrap;justify-content:flex-end;gap:6px}
+    .rubricActions {flex-wrap:wrap}
+    .rubricBottom .rubricActions {width:100%}
+    .rubricBottom .rubricActions button {flex:1;padding-inline:6px}
+  }
+  @media(max-width:460px) {
+    #rubricItems,#rubricExtra {grid-template-columns:minmax(0,1fr)}
+    .rubricBottom .rubricActions svg {display:none}
+    .rubricBottom .rubricActions button {font-size:12px}
   }
 }

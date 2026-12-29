@@ -66,9 +66,30 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 
 ## 表示と元データの連携
 
-[AI 操作ガイド](AI-WORKFLOW.md) に28個のMCPツールを使う流れ、[制作データ連携](BRIDGE.md) に Blender・Angelo での座標照合手順を示しています。既存の検査は A/B を対象にします。表示・束の選択・キャプチャーは A〜F で利用できます。
+[AI 操作ガイド](AI-WORKFLOW.md) に通常接続で利用できる32個のMCPツールを使う流れ、[制作データ連携](BRIDGE.md) に Blender・Angelo での座標照合手順を示しています。既存の検査は A/B を対象にします。表示・束の選択・キャプチャーは A〜F で利用できます。
 
 各モデルの表示を操作する JavaScript メソッドは `listBundles`、`selectParts`、`getSelectedParts`、`setDisplay`、`captureView` です。全体の配置と比較には `getLayout`、`setLayout`、`getMemory`、`compareChanges` を使用できます。赤ペン編集中は `getLiveEdges` が未保存の辺指定を返します。
+
+### UV 格子でうねり・ねじれを確認する
+
+画面 A〜F の **UV格子** を押すと、立体に英数字入りのチェック柄を貼って回転・拡大できます。長い矢印が U の正方向、短い矢印が V の正方向です。数字は U、英字は V の方向に増え、1枚の柄の中で A1 から H8 までを識別できます。**UV** で同じチャンネルの展開図を確認し、**質感** で元の表示に戻せます。元ファイルの UV や材質は変更しません。
+
+- 線のうねり、円のつぶれ、隣のマスとの大きさの差、文字の反転を確認します。斜めから見たときの見かけの縮みや意図した左右反転もあるので、気になる箇所は正対する角度からも確かめます。
+- 画面右下でチャンネルと密度を切り替えます。選んだ UV がない部品はピンクで表示します。使用できるチャンネルが一つもないモデルでは **UV格子** が無効になります。
+
+MCP で A の UV 0 を 16×16 で左斜めから確認し、展開図と見比べる例です。各呼び出しを順に実行します。展開図の描画中に撮影した場合は、描画が終わってから撮影だけを再試行してください。
+
+```json
+[
+  {"name":"prism_set_display","arguments":{"slot":"a","mode":"uvChecker","uvChannel":"uv","checkerRepeat":2,"view":"frontLeft"}},
+  {"name":"prism_capture_view","arguments":{"slot":"a","size":1024}},
+  {"name":"prism_set_display","arguments":{"slot":"a","mode":"uv"}},
+  {"name":"prism_capture_view","arguments":{"slot":"a","size":1024}},
+  {"name":"prism_set_display","arguments":{"slot":"a","mode":"texture"}}
+]
+```
+
+`uvChannel` と `checkerRepeat` は `mode: "uvChecker"` のときだけ指定できます。`uvChannel` はモデルにある `uv`、`uv1`、`uv2`、`uv3` から選びます。`checkerRepeat` は縦横の繰り返し数で、`1`、`2`、`4`、`8` がそれぞれ 8×8、16×16、32×32、64×64 に対応します。省略時は現在の設定を使い、初回は先頭の対応チャンネルと 8×8 で開きます。返り値の `selection.channel` と `selection.checkerRepeat` で値を確認できます。一括検査の `layers` では引き続き `grid` で従来の格子を指定します。
 
 ## JavaScript API
 

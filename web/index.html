@@ -18,28 +18,87 @@
   <h3 id="rubricTitle"><i data-lucide="clipboard-check"></i>AI 検査と採点基準</h3>
   <button id="rubricClose" aria-label="閉じる"><i data-lucide="x"></i></button>
  </div>
- <div id="rubricBody" tabindex="0">
-  <div id="rubricProfiles" role="group" aria-label="採点方式"></div>
-  <ul id="rubricItems"></ul>
-  <p id="rubricGuide"></p>
-  <div class="rubricPass">
-   <h4>合格条件</h4>
-   <strong id="rubricThreshold"></strong>
-   <p id="rubricRules"></p>
+ <div id="rubricBody" tabindex="0" hidden>
+  <div id="rubricProfiles" role="group" aria-label="審査する工程"></div>
+  <div class="rubricSelect">
+   <label for="rubricCharacter">キャラクター</label>
+   <select id="rubricCharacter"></select>
+   <button id="rubricEdit"><i data-lucide="pencil"></i>編集</button>
+   <button id="rubricNew"><i data-lucide="plus"></i>新規</button>
   </div>
-  <h4>AI が確認すること</h4>
-  <dl id="rubricChecks"></dl>
-  <h4>検査報告</h4>
-  <p id="rubricReport"></p>
-  <details id="rubricHistory">
-   <summary></summary>
-   <p></p>
-   <dl></dl>
-  </details>
+  <form id="rubricEditor" hidden>
+   <label for="rubricName">キャラクター名</label>
+   <input id="rubricName" required autocomplete="off" placeholder="名前を入力（48文字まで）">
+   <label for="rubricCriteria">個別の採点項目</label>
+   <textarea id="rubricCriteria" rows="4" required aria-describedby="rubricCriteriaHint" placeholder="例　前髪の分け目と横髪の流れ&#10;背中のリボンと腰帯の重なり"></textarea>
+   <p id="rubricCriteriaHint">1行に1項目、各80文字・24項目まで。この作業フォルダに保存し、選択したキャラクターの各工程に追加します。</p>
+   <p id="rubricEditorStatus" role="alert"></p>
+   <div class="rubricActions">
+    <button id="rubricRemove" type="button">登録を削除</button>
+    <button id="rubricCancel" type="button">キャンセル</button>
+    <button id="rubricSave" class="workPrimary">保存</button>
+   </div>
+  </form>
+  <div id="rubricSheet">
+   <div class="rubricSummary">
+    <div>
+     <h4 id="rubricItemTitle">採点項目<small id="rubricCount"></small></h4>
+     <p id="rubricGuide"></p>
+     <ol id="rubricItems" aria-labelledby="rubricItemTitle"></ol>
+     <div id="rubricAdditional" hidden>
+      <h4 id="rubricExtraTitle">キャラクター別の追加項目</h4>
+      <ul id="rubricExtra" aria-labelledby="rubricExtraTitle"></ul>
+     </div>
+    </div>
+    <div>
+     <div class="rubricDirections">
+      <h4><i data-lucide="scan-eye"></i>必須の5視点</h4>
+      <ul id="rubricViews"></ul>
+      <p id="rubricSupplemental"></p>
+     </div>
+     <div class="rubricPass">
+      <h4><i data-lucide="list-checks"></i>合格条件</h4>
+      <dl id="rubricThreshold"></dl>
+      <p id="rubricRules"></p>
+     </div>
+    </div>
+   </div>
+   <details id="rubricScales">
+    <summary>点数の目安と指摘の重大度</summary>
+    <div class="rubricScales">
+     <dl id="rubricScale" aria-label="点数の目安"></dl>
+     <dl id="rubricSeverity" aria-label="指摘の重大度"></dl>
+    </div>
+   </details>
+   <details id="rubricProcess">
+    <summary>審査の手順と報告内容</summary>
+    <dl id="rubricChecks"></dl>
+    <h4>検査報告</h4>
+    <p id="rubricReport"></p>
+   </details>
+   <details id="rubricDecision">
+    <summary>審査報告から合否を確認</summary>
+    <label for="rubricInput">審査報告（JSON）</label>
+    <textarea id="rubricInput" rows="5" spellcheck="false" placeholder="選択中の審査表に対応する報告を貼り付けてください"></textarea>
+    <div class="rubricActions">
+     <button id="rubricTemplate">ひな形を挿入</button>
+     <button id="rubricEvaluate" class="workPrimary">合否を確認</button>
+    </div>
+    <div id="rubricResult" role="status"></div>
+   </details>
+   <details id="rubricHistory">
+    <summary></summary>
+    <p></p>
+    <dl></dl>
+   </details>
+  </div>
  </div>
  <div class="rubricBottom">
-  <span id="rubricStatus" role="status"></span>
-  <button class="workPrimary" id="rubricCopy"><i data-lucide="copy"></i>AI への指示をコピー</button>
+  <div id="rubricStatus" role="status"></div>
+  <div class="rubricActions">
+   <button id="rubricCopy" class="workPrimary"><i data-lucide="copy"></i>審査AI用にコピー</button>
+   <button id="rubricJudgeCopy"><i data-lucide="copy"></i>判定AI用にコピー</button>
+  </div>
  </div>
 </dialog>
 <dialog class="workDialog" id="freshDialog" aria-labelledby="freshTitle">
@@ -70,7 +129,19 @@
  <p id="folderTemporary" hidden>作業を切り替えると一時表示中のモデルと設定画は閉じます。元ファイルは変更しません。</p>
  <div class="workCaption">作業を切り替え</div>
  <div id="projectList"></div>
+ <details id="restoreFolders" hidden>
+  <summary>一覧から外した作業を戻す</summary>
+  <div id="removedProjectList"></div>
+ </details>
  <div class="workActions"><button id="closeFolder">閉じる</button><button id="folderNew" class="workPrimary">新規作業</button></div>
+</dialog>
+<dialog class="workDialog" id="forgetDialog" aria-labelledby="forgetTitle" aria-describedby="forgetPath forgetHint">
+ <h3 id="forgetTitle"><i data-lucide="folder-minus"></i>作業一覧から外しますか？</h3>
+ <div id="forgetPath" class="workPath"></div>
+ <p>フォルダやモデル、作業設定はディスクに残ります。</p>
+ <p id="forgetHint"></p>
+ <div class="workError" id="forgetError" role="alert"></div>
+ <div class="workActions"><button id="forgetCancel" autofocus>キャンセル</button><button id="forgetConfirm" class="workPrimary">一覧から外す</button></div>
 </dialog>
 <dialog id="attachDialog" class="workDialog" aria-labelledby="attachTitle">
  <h3 id="attachTitle"><i data-lucide="folder-open"></i>作業フォルダを開く</h3>

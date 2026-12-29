@@ -22,6 +22,15 @@
     background:var(--ui-raised);
     cursor:pointer;
   }
+  #views .modes button[data-mode="9"] {order:5}
+  .uvCheckerTools {max-width:calc(100% - 12px);flex-wrap:wrap;justify-content:flex-end;font-variant-numeric:tabular-nums}
+  .uvCheckerTools span {padding:0 4px;font-weight:600}
+  .uvCheckerTools .checkerMissing {border-radius:4px;background:#fce1ed;color:#8c2050}
+  .stage:has(.uvCheckerTools) .partSummary {bottom:38px}
+  @container (max-width:250px) {
+    .uvCheckerTools .checkerAxes {display:none}
+    .stage:has(.uvCheckerTools .checkerMissing:not([hidden])) .partSummary {bottom:54px}
+  }
   .quadCount {cursor:help}
   .partTools,.partSummary {
     position:absolute;

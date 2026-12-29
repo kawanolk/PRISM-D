@@ -5,7 +5,7 @@ const assert=require('node:assert/strict')
 const path=require('node:path')
 const {chromium}=require('playwright-core')
 
-test('WebGL heat, display restoration, threshold and surface fallback',async t=>{
+async function fixture(t){
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||undefined,
   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']})
  t.after(()=>browser.close())
@@ -54,11 +54,11 @@ test('WebGL heat, display restoration, threshold and surface fallback',async t=>
    r.setSize(380,380)
    const stage=el.querySelector('.stage')
    stage.append(r.domElement)
-   const buttons=Array.from({length:9},()=>document.createElement('button'))
+   const buttons=Array.from({length:10},()=>document.createElement('button'))
    const clay=new T.MeshBasicMaterial()
    const p={root,scene,cam,mesh,r,el,stage,a:{id:name,ext:'GLB'},stats:el.querySelector('.stats'),buttons,clay,
     orbit:{target:new T.Vector3()},wire:new T.MeshBasicMaterial({wireframe:true}),
-    mode(i){p.clearModelDiff?.();p.current=i;p.display.show(i);mesh.material=i===1?clay:mesh.userData.original;p.display.applySelection()},
+    mode(i,options){p.clearModelDiff?.();p.current=i;if(!p.display.show(i,options))mesh.material=i===1?clay:mesh.userData.original;p.display.applySelection()},
     count(){r.render(scene,cam);return r.info.memory.textures},
     pixel(x,y){r.render(scene,cam);const gl=r.getContext(),out=new Uint8Array(4);gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,out);return [...out]}}
    p.display=meshDisplay(p,{toast:text=>{throw Error(text)}})
@@ -71,6 +71,71 @@ test('WebGL heat, display restoration, threshold and surface fallback',async t=>
   b.mesh.geometry.attributes.position.setZ(1,.01)
   window.diff=setupModelDiff({panels:[a,b],bar:document.querySelector('#bar'),toast:text=>console.error(text)})
  })
+ return {page,errors}
+}
+
+test('UV checker renders actual coordinates, keeps selections, restores state and releases temporary textures',async t=>{
+ const {page,errors}=await fixture(t)
+ const result=await page.evaluate(async()=>{
+  const T=await import('three')
+  const {geometry:g,userData:{original}}=b.mesh
+  b.display.clear()
+  const uv1=g.attributes.uv.clone()
+  for(let i=0;i<uv1.count;i++)uv1.setX(i,1-uv1.getX(i))
+  g.setAttribute('uv1',uv1)
+  const plain=new T.Mesh(new T.PlaneGeometry(.05,.05),new T.MeshBasicMaterial())
+  plain.geometry.deleteAttribute('uv')
+  plain.userData.original=plain.material
+  b.root.add(plain)
+  b.display.loaded()
+  await b.display.listBundles({})
+  const base=b.count(),bytes=b.display.memoryBytes()
+  b.mode(9)
+  const grid=b.mesh.material, atlas=grid.map.image
+  const pixel=b.pixel(112,112)
+  const singleMap=b.count()===base+1 && b.display.memoryBytes()>bytes
+  const plainPink=plain.material.color.getHex()===0xe88eb0
+  await b.display.selectParts({mode:'highlight',ids:['m1'],triangle:0})
+  const [ch,repeats]=b.stage.querySelectorAll('.uvCheckerTools select')
+  ch.value='uv1'
+  ch.dispatchEvent(new Event('change'))
+  const face=b.display.getSelectedParts().face
+  await b.display.selectParts({mode:'reset'})
+  const flipped=b.pixel(112,112)
+  await b.display.selectParts({mode:'hide',ids:['m1']})
+  const hidden=b.mesh.material
+  repeats.value='4'
+  repeats.dispatchEvent(new Event('change'))
+  const stillHidden=!hidden.visible && b.mesh.material===hidden
+  await b.display.selectParts({mode:'reset'})
+  const tiled=b.pixel(112,112)
+  const settings=b.display.snapshot()
+  const reused=b.mesh.material===grid && grid.map.repeat.x===4 && grid.map.channel===1 && b.count()===base+1
+  b.mode(8)
+  const flat=b.display.uv.channel
+  const released=b.mesh.material===original && plain.material===plain.userData.original &&
+   atlas.width===1 && !b.stage.querySelector('.uvCheckerTools') && b.count()===base
+  b.mode(9,b.display.checkerOptions({uvChannel:'uv',checkerRepeat:1}))
+  await b.display.restore(settings)
+  const restored=b.mesh.material.map.channel===1 && b.mesh.material.map.repeat.x===4
+  b.display.clear()
+  const clean=b.mesh.material===original && b.count()===base && !b.stage.querySelector('.uvCheckerTools')
+  g.deleteAttribute('uv')
+  g.deleteAttribute('uv1')
+  b.display.loaded()
+  return {pixel,flipped,tiled,singleMap,plainPink,flat,released,reused,restored,clean,
+   stillHidden,disabled:b.buttons[9].disabled,selected:face.channel}
+ })
+ assert.notDeepEqual(result.pixel,result.flipped)
+ assert.notDeepEqual(result.flipped,result.tiled)
+ assert.equal(result.flat,'uv1')
+ assert.equal(result.selected,'uv1')
+ for(const key of ['singleMap','plainPink','released','reused','restored','clean','disabled','stillHidden'])assert.equal(result[key],true,key)
+ assert.deepEqual(errors,[])
+})
+
+test('WebGL heat, display restoration, threshold and surface fallback',async t=>{
+ const {page,errors}=await fixture(t)
  const base=await page.evaluate(()=>b.count())
  const report=await page.evaluate(()=>diff.compare())
  assert.equal(report.changedVertices,1)
