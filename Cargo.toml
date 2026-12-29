@@ -24,6 +24,11 @@ unicode-normalization = "0.1"
 urlencoding = "2"
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
+
 [build-dependencies]
 flate2 = "1"
 

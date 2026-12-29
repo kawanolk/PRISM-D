@@ -19,6 +19,7 @@ export function organizer({$,refresh,toast,pref}){
   $('#assign').disabled=!picked.size
   $('#assign').textContent=picked.size?picked.size+'件を分類':'分類する'
   $('#selectRows').textContent=shown.length&&shown.every(a=>picked.has(a.id))?'全解除':'全選択'
+  $('#selectRows').title='折りたたんだフォルダを含め、絞り込み中の全'+shown.length+'件が対象です'
  }
  function options(rows){
   all=rows
@@ -30,10 +31,12 @@ export function organizer({$,refresh,toast,pref}){
   sel.value=totals.has(current)?current:''
  }
  function decorate(row,a){
-  const line=document.createElement('span')
-  line.className='category'
-  line.title=line.textContent=category(a)
-  row.querySelector('b').after(line)
+  if(category(a)!==defaults(a)){
+   const line=document.createElement('span')
+   line.className='category'
+   line.title=line.textContent=category(a)
+   row.querySelector('b').after(line)
+  }
   if(editing){
    const box=document.createElement('input')
    box.type='checkbox';box.checked=picked.has(a.id);box.setAttribute('aria-label',a.name+'を選択')
@@ -66,12 +69,15 @@ export function organizer({$,refresh,toast,pref}){
   const name=dest.value==='new'?field.value.trim():dest.value.slice(6)
   if(!name&&dest.value!=='reset'){field.setCustomValidity('分類名を入力してください');field.reportValidity();return}
   for(const id of picked)if(dest.value==='reset')assigned.delete(id);else assigned.set(id,name)
-  save();toast(picked.size+'件の分類を保存しました');dialog.close();clear();$('#search').value='';refresh()
+  save();toast(picked.size+'件の分類を保存しました');dialog.close();clear();refresh()
  }
  function save(){localStorage[pref('astraCategories')]=JSON.stringify([...assigned])}
  function show(rows){
   shown=rows
-  for(const id of picked)if(!shown.some(a=>a.id===id))picked.delete(id)
+  if(picked.size){
+   const visibleIds=new Set(shown.map(a=>a.id))
+   for(const id of picked)if(!visibleIds.has(id))picked.delete(id)
+  }
   update()
  }
  return {options,category,decorate,visible,clear,show,selected:()=>shown.filter(a=>picked.has(a.id))}

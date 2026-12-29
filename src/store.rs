@@ -8,6 +8,16 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use unicode_normalization::UnicodeNormalization;
 
+#[path = "context_api.rs"]
+mod context_api;
+#[path = "model_info.rs"]
+mod model_info;
+#[path = "tags.rs"]
+mod tags;
+#[path = "workspaces.rs"]
+mod workspaces;
+use workspaces::Workspace;
+
 const FOLDERS: [&str; 4] = ["Models", "References", "ReviewNotes", "cache"];
 const IMAGES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const MODELS: [&str; 3] = ["fbx", "glb", "vrm"];
@@ -16,6 +26,19 @@ const ROOT_NAME: &str = "標準ライブラリ";
 const FORMAT: &str = "astra-project-1";
 const MISSING: &str = "作業フォルダが見つかりません。保存先を確認してください。";
 const REFS: &str = "設定画の登録を読み込めませんでした。";
+// The first usable picture in this order is the legacy thumbnail.
+const VIEWS: [&str; 10] = [
+    "front",
+    "left",
+    "right",
+    "back",
+    "top",
+    "bottom",
+    "frontLeft",
+    "frontRight",
+    "backRight",
+    "backLeft",
+];
 const ADOPTED: &str = "採用の記録を読み込めませんでした。";
 const TAKEN: &str =
     "同じ名前のフォルダがあります。別の名前にするか、作業フォルダ一覧から開いてください。";
@@ -50,6 +73,7 @@ pub fn answer(result: Result<Value>) -> Result<Value> {
 
 pub struct Store {
     pub base: PathBuf,
+    readonly: bool,
 }
 
 impl Store {
@@ -60,10 +84,34 @@ impl Store {
         for sub in FOLDERS {
             ensure_dir(&base.join(sub))?;
         }
-        Ok(Self { base })
+        Ok(Self {
+            base,
+            readonly: false,
+        })
+    }
+
+    /// The CLI can inspect an existing library without initialising any files.
+    pub fn ai_readonly(base: &Path) -> Result<Self> {
+        let base = directory(&real(base)?)?;
+        Ok(Self {
+            base,
+            readonly: true,
+        })
+    }
+
+    fn require_write(&self) -> Result<()> {
+        if self.readonly {
+            bail!("読み取り専用のため変更できません。");
+        }
+        Ok(())
     }
 
     pub fn request(&self, op: &str, key: &str, input: Value) -> Result<Value> {
+        if !matches!(op, "library" | "ping")
+            && !(op == "workspace" && matches!(input["action"].as_str(), Some("list" | "info")))
+        {
+            self.require_write()?;
+        }
         if op == "workspace" {
             return answer(self.workspace(key, &input));
         }
@@ -87,14 +135,21 @@ impl Store {
     }
 
     pub fn asset(&self, parts: &[&str]) -> Result<PathBuf> {
-        let (folder, rest, named) = match parts {
+        let (folder, rest) = match parts {
             ["Projects", name, rest @ ..] => {
                 let dir =
                     entry(&directory(&self.base.join("Projects"))?, name).context("not found")?;
-                marker(&dir).context("not found")?;
-                (dir, rest, true)
+                let workspace = Workspace::read(&dir, false).context("not found")?;
+                (workspace, rest)
             }
-            rest => (self.base.clone(), rest, false),
+            ["Work", key, rest @ ..] if is_id(key) => {
+                let workspace = self.resolve(key)?;
+                if !workspace.external {
+                    bail!("not found")
+                }
+                (workspace, rest)
+            }
+            rest => (self.root(), rest),
         };
         match rest {
             ["ReviewNotes", note, "Review.png"] if crate::notes::is_note_id(note) => {
@@ -106,12 +161,12 @@ impl Store {
                     bail!("not found")
                 }
             }
-            [sub @ ("Models" | "References"), name] => {
-                let exts: &[&str] = if *sub == "Models" { &MODELS } else { &IMAGES };
-                let dir = directory(&folder.join(sub))?;
-                file(&dir, name, exts).context("not found")
+            ["Models", path @ ..] => model_file(&folder, path.iter().copied()).context("not found"),
+            ["References", name] => {
+                let dir = directory(&folder.join("References"))?;
+                file(&dir, name, &IMAGES).context("not found")
             }
-            ["cache", name] if named => {
+            ["cache", name] if !folder.id.is_empty() && !folder.direct => {
                 let (id, kind) = name.rsplit_once('.').context("not found")?;
                 if !["glb", "fbx", "png"].contains(&kind)
                     || !indexed(&folder).iter().any(|r| r.0 == id)
@@ -131,137 +186,67 @@ impl Store {
             "library" => Ok(Value::Array(self.library(&folder)?)),
             "selection" => self.select(&folder, &input),
             "adopt" => self.adopt(&folder, &input),
-            "review" => crate::notes::review(&self.base, &folder, input),
+            "review" => folder.review(&self.base, input),
             _ => bail!("unknown request: {op}"),
         }
     }
 
     fn workspace(&self, key: &str, input: &Value) -> Result<Value> {
         match input["action"].as_str().unwrap_or("") {
-            "list" => {
-                let mut listed = self.folders()?;
-                listed.sort_by_key(|f| std::cmp::Reverse(f.2.clone()));
-                let mut out = vec![describe(&self.base, "")];
-                out.extend(listed.iter().map(|(folder, id, _)| describe(folder, id)));
-                Ok(Value::Array(out))
+            "list" => self.list_workspaces(),
+            "viewState" => {
+                let path = self.resolve(key)?.join("cache/ViewerState.json");
+                if !regular(&path) || fs::metadata(&path)?.len() > 60 * 1024 {
+                    return Ok(Value::Null);
+                }
+                Ok(serde_json::from_slice(&fs::read(path)?).unwrap_or(Value::Null))
+            }
+            "saveViewState" => {
+                let path = self.resolve(key)?.join("cache/ViewerState.json");
+                let snapshot = &input["state"];
+                if snapshot["version"] != 1
+                    || !snapshot["panels"].as_array().is_some_and(|p| p.len() <= 6)
+                    || serde_json::to_vec(snapshot)?.len() > 60 * 1024
+                    || path.exists() && !regular(&path)
+                {
+                    return Ok(Value::Bool(false));
+                }
+                write_json(&path, snapshot)?;
+                Ok(Value::Bool(true))
             }
             "create" => self.create(input["name"].as_str().unwrap_or("")),
-            "info" => Ok(describe(&self.resolve(key)?, key)),
+            "info" => Ok(self.resolve(key)?.describe()),
+            "tags" => self.save_tags(&self.resolve(key)?, input),
             "detach" => {
                 let folder = self.resolve(key)?;
-                let mut mapping = references(&folder)?;
-                if let Some(model) = input["model"].as_str() {
-                    mapping.remove(&nfc(model));
+                let view = match input.get("view") {
+                    None => "front",
+                    Some(value) => view_key(value.as_str().unwrap_or_default())?,
+                };
+                let Some(model) = input["model"].as_str().filter(|id| !id.is_empty()) else {
+                    return Ok(json!(false));
+                };
+                let mut links = ReferenceLinks::read(&folder, nfc(model))?;
+                if links.views.remove(view).is_some() {
+                    links.save(&folder)?;
                 }
-                write_json(
-                    &folder.join("References").join("index.json"),
-                    &Value::Object(mapping),
-                )?;
                 Ok(json!(true))
             }
             _ => Ok(json!(false)),
         }
     }
 
-    fn folders(&self) -> Result<Vec<(PathBuf, String, String)>> {
-        let root = self.base.join("Projects");
-        let mut out = Vec::new();
-        if fs::symlink_metadata(&root).is_err() {
-            return Ok(out);
-        }
-        for item in fs::read_dir(directory(&root)?)? {
-            let path = item?.path();
-            if let Some((id, created)) = marker(&path) {
-                out.push((path, id, created));
-            }
-        }
-        Ok(out)
-    }
-
-    fn resolve(&self, key: &str) -> Result<PathBuf> {
-        let folder = if key.is_empty() {
-            self.base.clone()
-        } else {
-            if !is_id(key) {
-                return Err(refuse("作業フォルダの識別子が不正です。"));
-            }
-            let mut matches = self.folders()?.into_iter().filter(|(_, id, _)| id == key);
-            match (matches.next(), matches.next()) {
-                (Some((folder, ..)), None) => folder,
-                _ => {
-                    return Err(refuse(
-                        "作業フォルダを特定できません。移動や複製がないか確認してください。",
-                    ))
-                }
-            }
-        };
-        for sub in FOLDERS {
-            directory(&folder.join(sub))?;
-        }
-        Ok(folder)
-    }
-
     fn create(&self, name: &str) -> Result<Value> {
-        let name = nfc(name);
-        if fold(&name) == fold(ROOT_NAME) {
-            return Err(refuse(
-                "「標準ライブラリ」は既存の作業に使われています。別の名前を指定してください。",
-            ));
-        }
-        if !valid_name(&name, 48) {
-            return Err(refuse(
-                "フォルダ名は48文字以内で、記号 \\ / : * ? \" < > | や末尾のピリオドを避けてください。",
-            ));
-        }
-        let root = self.base.join("Projects");
-        ensure_dir(&root)?;
-        for item in fs::read_dir(&root)? {
-            if fold(&item?.file_name().to_string_lossy()) == fold(&name) {
-                return Err(refuse(TAKEN));
-            }
-        }
-        // Never join an existing folder, even if it appeared just now.
-        let folder = root.join(&name);
-        match fs::create_dir(&folder) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(refuse(TAKEN)),
-            Err(e) => return Err(e.into()),
-            Ok(()) => {}
-        }
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        let made = FOLDERS
-            .iter()
-            .try_for_each(|sub| fs::create_dir(folder.join(sub)))
-            .map_err(anyhow::Error::from)
-            .and_then(|_| {
-                let meta = json!({ "format": FORMAT, "id": id, "created": now()? });
-                write_json(&folder.join("Project.json"), &meta)
-            });
-        if let Err(e) = made {
-            // Only remove empty directories made in this attempt.
-            for sub in FOLDERS {
-                let _ = fs::remove_dir(folder.join(sub));
-            }
-            let _ = fs::remove_dir(&folder);
-            return Err(e);
-        }
-        Ok(describe(&folder, &id))
+        // HTTP requests may only create under the built-in Projects folder.
+        let parent = self.base.join("Projects");
+        ensure_dir(&parent)?;
+        self.create_at(&parent, name)
     }
 
-    fn url(&self, path: &Path) -> String {
-        path.strip_prefix(&self.base)
-            .map(|rel| {
-                rel.iter()
-                    .map(|c| urlencoding::encode(&nfc(&c.to_string_lossy())).into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/")
-            })
-            .unwrap_or_default()
-    }
-
-    fn library(&self, folder: &Path) -> Result<Vec<Value>> {
+    fn library(&self, folder: &Workspace) -> Result<Vec<Value>> {
         let refs = references(folder)?;
         let mut items = Vec::new();
-        if folder != self.base.as_path() {
+        if !folder.id.is_empty() && !folder.direct {
             for (id, kind, date, ver) in indexed(folder) {
                 let mut row = json!({
                     "id": &id,
@@ -271,79 +256,120 @@ impl Store {
                     "version": ver,
                 });
                 if let Some(pic) = cached(folder, &id, &["png"]) {
-                    row["pic"] = json!(self.url(&pic));
+                    row["pic"] = json!(folder.url(&pic));
                     row["picVersion"] = json!(version(&pic));
                 }
                 if let Some(model) = cached(folder, &id, &LEGACY) {
-                    row["url"] = json!(self.url(&model));
+                    row["url"] = json!(folder.url(&model));
                     row["size"] = json!(fs::symlink_metadata(&model).map_or(0, |m| m.len()));
                     row["fileVersion"] = json!(version(&model));
                 }
                 items.push(row);
             }
         }
-        let mut models = Vec::new();
-        for path in fs::read_dir(folder.join("Models"))?
-            .flatten()
-            .map(|e| e.path())
-        {
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if name.starts_with("._") || !meta.is_file() || !MODELS.contains(&ext(&path).as_str()) {
-                continue;
-            }
-            let id = nfc(name);
-            models.push((id.to_lowercase(), id, path, meta.len()));
-        }
-        models.sort();
-        // Spellings equal after NFC or case folding are ambiguous; show none of them.
-        for group in models.chunk_by(|a, b| a.0 == b.0) {
-            let [(_, id, path, size)] = group else {
-                continue;
-            };
-            let stem = nfc(&path.file_stem().unwrap_or_default().to_string_lossy());
-            let row = json!({
-                "id": id,
-                "name": stem,
-                "type": "local",
-                "size": size,
-                "url": self.url(path),
-                "fileVersion": version(path),
-            });
-            items.push(row);
-        }
+        self.local_models(folder, &mut items)?;
+        let references_dir = folder.join("References");
         for row in &mut items {
-            let mapped = row["id"]
-                .as_str()
-                .and_then(|id| refs.get(id))
-                .and_then(Value::as_str)
-                .filter(|n| valid_name(n, 200));
-            let pic = mapped.and_then(|n| file(&folder.join("References"), n, &IMAGES));
-            if let (Some(mapped), Some(pic)) = (mapped, pic) {
-                row["referenceFile"] = json!(mapped);
-                row["pic"] = json!(self.url(&pic));
-                row["picVersion"] = json!(version(&pic));
+            let mut pictures = Map::new();
+            if let Some(entry) = row["id"].as_str().and_then(|id| refs.get(id)) {
+                for view in VIEWS {
+                    let name = if view == "front" && entry.is_string() {
+                        entry.as_str()
+                    } else {
+                        entry[view].as_str()
+                    };
+                    let Some(name) = name.filter(|n| valid_name(n, 200)) else {
+                        continue;
+                    };
+                    let Some(path) = file(&references_dir, name, &IMAGES) else {
+                        continue;
+                    };
+                    let url = folder.url(&path);
+                    let version = version(&path);
+                    if pictures.is_empty() {
+                        row["referenceFile"] = json!(name);
+                        row["pic"] = json!(url);
+                        row["picVersion"] = json!(version);
+                    }
+                    pictures.insert(
+                        view.to_owned(),
+                        json!({"name":name,"url":url,"version":version}),
+                    );
+                }
             }
+            row["references"] = Value::Object(pictures);
         }
         annotate(folder, &mut items)?;
+        tags::decorate(folder, &mut items);
         Ok(items)
     }
 
+    /// IDs are NFC paths relative to Models. Existing top-level IDs stay unchanged.
+    /// Work a directory at a time, skipping links and unreadable subdirectories.
+    fn local_models(&self, folder: &Workspace, items: &mut Vec<Value>) -> Result<()> {
+        let mut pending = vec![(folder.models(), String::new())];
+        while let Some((dir, prefix)) = pending.pop() {
+            let entries = match directory(&dir).and_then(|d| Ok(fs::read_dir(d)?)) {
+                Ok(entries) => entries,
+                Err(e) if prefix.is_empty() => return Err(e),
+                Err(_) => continue,
+            };
+            let mut children = Vec::new();
+            for child in entries.flatten() {
+                let Ok(name) = child.file_name().into_string() else {
+                    continue;
+                };
+                if name.starts_with("._")
+                    || name.contains(['\\', ':'])
+                    || (folder.direct && prefix.is_empty() && workspaces::reserved(&name))
+                {
+                    continue;
+                }
+                let Ok(meta) = child.metadata() else {
+                    continue;
+                };
+                let path = child.path();
+                if meta.is_dir() || (meta.is_file() && MODELS.contains(&ext(&path).as_str())) {
+                    let name = nfc(&name);
+                    children.push((name.to_lowercase(), name, path, meta));
+                }
+            }
+            // Ambiguous spellings after NFC or case folding cannot be resolved portably.
+            children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            let start = pending.len();
+            for group in children.chunk_by(|a, b| a.0 == b.0) {
+                let [(_, name, path, meta)] = group else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    pending.push((path.clone(), format!("{prefix}{name}/")));
+                    continue;
+                }
+                items.push(json!({
+                    "id": format!("{prefix}{name}"),
+                    "name": Path::new(name).file_stem().and_then(|stem| stem.to_str()),
+                    "type": "local",
+                    "size": meta.len(),
+                    "url": folder.url(path),
+                    "fileVersion": metadata_version(meta),
+                }));
+            }
+            pending[start..].reverse();
+        }
+        Ok(())
+    }
+
     /// The model of an indexed cache record in a named project, GLB first.
-    fn legacy(&self, folder: &Path, id: &str) -> Option<PathBuf> {
-        if folder == self.base.as_path() || !indexed(folder).iter().any(|r| r.0 == id) {
+    fn legacy(&self, folder: &Workspace, id: &str) -> Option<PathBuf> {
+        if folder.id.is_empty() || folder.direct || !indexed(folder).iter().any(|r| r.0 == id) {
             return None;
         }
         cached(folder, id, &LEGACY)
     }
 
-    fn ping(&self, folder: &Path) -> Result<Value> {
+    fn ping(&self, folder: &Workspace) -> Result<Value> {
         let mut stamp = Sha256::new();
-        stamp.update(serde_json::to_vec(&self.library(folder)?)?);
+        serde_json::to_writer(&mut stamp, &self.library(folder)?)?;
         for name in ["Adopted.json", "Selection.json"] {
             stamp.update(version(&folder.join(name)).as_bytes());
             stamp.update([0]);
@@ -355,7 +381,7 @@ impl Store {
     /// The library row, current SHA-256 and path, if the request still matches the real file.
     fn current(
         &self,
-        folder: &Path,
+        folder: &Workspace,
         library: &[Value],
         pick: &Value,
         need_digest: bool,
@@ -384,12 +410,11 @@ impl Store {
         else {
             return Ok(None);
         };
-        let Some(path) =
-            file(&folder.join("Models"), &id, &MODELS).or_else(|| self.legacy(folder, &id))
+        let Some(path) = model_file(folder, id.split('/')).or_else(|| self.legacy(folder, &id))
         else {
             return Ok(None);
         };
-        if row["url"].as_str() != Some(self.url(&path).as_str()) {
+        if row["url"].as_str() != Some(folder.url(&path).as_str()) {
             return Ok(None);
         }
         let before = version(&path);
@@ -407,7 +432,7 @@ impl Store {
         Ok(Some((row.clone(), sha, path)))
     }
 
-    fn select(&self, folder: &Path, input: &Value) -> Result<Value> {
+    fn select(&self, folder: &Workspace, input: &Value) -> Result<Value> {
         let picks = match input.as_array() {
             Some(picks) if picks.len() == 2 => picks,
             _ => return Err(refuse("比較するモデルを2つ選んでください。")),
@@ -433,7 +458,7 @@ impl Store {
         Ok(json!(true))
     }
 
-    fn adopt(&self, folder: &Path, input: &Value) -> Result<Value> {
+    fn adopt(&self, folder: &Workspace, input: &Value) -> Result<Value> {
         let library = self.library(folder)?;
         let id = nfc(input["id"].as_str().unwrap_or(""));
         let Some(item) = library.iter().find(|a| a["id"] == id.as_str()) else {
@@ -468,12 +493,7 @@ impl Store {
                     .as_str()
                     .filter(|t| !t.is_empty())
                     .unwrap_or(name);
-                let file = path
-                    .strip_prefix(&self.base)?
-                    .iter()
-                    .map(|c| nfc(&c.to_string_lossy()))
-                    .collect::<Vec<_>>()
-                    .join("/");
+                let file = urlencoding::decode(&folder.url(&path))?.into_owned();
                 saved.insert(
                     key,
                     json!({
@@ -495,23 +515,44 @@ impl Store {
         Ok(json!(true))
     }
 
-    fn linked(&self, folder: &Path, model: &str) -> Result<Option<String>> {
+    fn linked(&self, folder: &Workspace, model: &str) -> Result<Option<String>> {
         if model.is_empty() {
             return Ok(None);
         }
-        let wanted = Some(nfc(model)).filter(|m| valid_name(m, 200));
-        let found = wanted
-            .as_deref()
-            .and_then(|m| file(&folder.join("Models"), m, &MODELS))
-            .and_then(|p| p.file_name().map(|n| nfc(&n.to_string_lossy())))
-            .or_else(|| wanted.clone().filter(|m| self.legacy(folder, m).is_some()));
-        Ok(Some(found.ok_or_else(|| {
-            refuse("設定画に対応するモデルが見つかりません。")
-        })?))
+        let id = nfc(model);
+        // A case-insensitive filesystem may also resolve another spelling.
+        // A reference key must exactly match the ID displayed in the library.
+        let models = folder.models();
+        let local = model_file(folder, id.split('/'))
+            .and_then(|path| real(&path).ok())
+            .is_some_and(|path| {
+                path.strip_prefix(&models).is_ok_and(|rel| {
+                    rel.iter()
+                        .map(|c| nfc(&c.to_string_lossy()))
+                        .eq(id.split('/'))
+                })
+            });
+        if !local && self.legacy(folder, &id).is_none() {
+            return Err(refuse("設定画に対応するモデルが見つかりません。"));
+        }
+        Ok(Some(id))
     }
 
     /// Validates the request and reserves a private staging folder. Call with the store gate held.
     pub fn stage(&self, key: &str, filename: &str, model: &str, len: u64) -> Result<Staged> {
+        self.stage_view(key, filename, model, "front", len)
+    }
+
+    pub fn stage_view(
+        &self,
+        key: &str,
+        filename: &str,
+        model: &str,
+        view: &str,
+        len: u64,
+    ) -> Result<Staged> {
+        self.require_write()?;
+        let view = view_key(view)?;
         let folder = self.resolve(key)?;
         let name = nfc(filename);
         if !valid_name(&name, 180) || len == 0 {
@@ -535,12 +576,14 @@ impl Store {
             name,
             kind,
             model: model.to_owned(),
+            view,
             len,
         })
     }
 
     /// Publishes a fully received upload. Call with the store gate held.
     pub fn finish(&self, staged: Staged) -> Result<Value> {
+        self.require_write()?;
         let folder = self.resolve(&staged.key)?;
         let complete = fs::symlink_metadata(&staged.tmp)
             .map(|m| m.is_file() && m.len() == staged.len)
@@ -550,24 +593,17 @@ impl Store {
                 "取り込み中に作業フォルダが変更されました。もう一度取り込んでください。",
             ));
         }
-        let model = self.linked(&folder, &staged.model)?;
-        let target = folder.join(if model.is_some() {
-            "References"
+        let saved = if let Some(model) = self.linked(&folder, &staged.model)? {
+            // Read the latest index under the store gate, after the upload.
+            // Concurrent uploads for other angles must not overwrite one another.
+            let mut links = ReferenceLinks::read(&folder, model)?;
+            let name = publish(&staged.tmp, &folder.join("References"), &staged.name)?;
+            links.views.insert(staged.view.to_owned(), json!(name));
+            links.save(&folder)?;
+            name
         } else {
-            "Models"
-        });
-        let mut mapping = match model {
-            Some(_) => references(&folder)?,
-            None => Map::new(),
+            publish(&staged.tmp, &folder.models(), &staged.name)?
         };
-        let saved = publish(&staged.tmp, &target, &staged.name)?;
-        if let Some(model) = model {
-            mapping.insert(model, json!(saved));
-            write_json(
-                &folder.join("References").join("index.json"),
-                &Value::Object(mapping),
-            )?;
-        }
         Ok(json!({ "name": saved }))
     }
 }
@@ -577,11 +613,12 @@ impl Store {
 pub struct Staged {
     _dir: tempfile::TempDir,
     tmp: PathBuf,
-    folder: PathBuf,
+    folder: Workspace,
     key: String,
     name: String,
     kind: String,
     model: String,
+    view: &'static str,
     len: u64,
 }
 
@@ -615,38 +652,6 @@ impl Staged {
         }
         Ok(())
     }
-}
-
-fn describe(folder: &Path, key: &str) -> Value {
-    let name = if key.is_empty() {
-        ROOT_NAME.to_owned()
-    } else {
-        nfc(&folder
-            .file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or_default())
-    };
-    json!({ "id": key, "name": name, "path": folder.display().to_string() })
-}
-
-/// The project ID and creation time of a valid, non-linked work folder.
-fn marker(path: &Path) -> Option<(String, String)> {
-    let name = path.file_name()?.to_str()?;
-    if !valid_name(&nfc(name), 48) || directory(path).is_err() {
-        return None;
-    }
-    let file = path.join("Project.json");
-    let meta = fs::symlink_metadata(&file).ok()?;
-    if !meta.is_file() || meta.len() > 4096 {
-        return None;
-    }
-    let text = fs::read_to_string(&file).ok()?;
-    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-    let id = v["id"].as_str().filter(|id| is_id(id))?;
-    if v["format"] != FORMAT {
-        return None;
-    }
-    Some((id.to_owned(), v["created"].as_str()?.to_owned()))
 }
 
 fn is_id(key: &str) -> bool {
@@ -772,10 +777,31 @@ fn file(dir: &Path, name: &str, exts: &[&str]) -> Option<PathBuf> {
     entry(dir, name).filter(|p| regular(p) && exts.contains(&ext(p).as_str()))
 }
 
+/// Resolve each segment independently. Never join a client-supplied path
+/// wholesale or follow a link/junction to a folder outside this library.
+fn model_file<'a>(
+    folder: &Workspace,
+    mut path: impl DoubleEndedIterator<Item = &'a str>,
+) -> Option<PathBuf> {
+    let name = path.next_back()?;
+    let mut dir = directory(&folder.models()).ok()?;
+    for (i, component) in path.enumerate() {
+        if folder.direct && i == 0 && workspaces::reserved(component) {
+            return None;
+        }
+        dir = directory(&entry(&dir, component)?).ok()?;
+    }
+    file(&dir, name, &MODELS)
+}
+
 fn version(path: &Path) -> String {
     let Ok(m) = fs::metadata(path) else {
         return String::new();
     };
+    metadata_version(&m)
+}
+
+fn metadata_version(m: &fs::Metadata) -> String {
     let ns = m
         .modified()
         .ok()
@@ -821,6 +847,59 @@ fn load(path: &Path, message: &str) -> Result<Map<String, Value>> {
 
 fn references(folder: &Path) -> Result<Map<String, Value>> {
     load(&folder.join("References").join("index.json"), REFS)
+}
+
+fn view_key(view: &str) -> Result<&'static str> {
+    VIEWS
+        .into_iter()
+        .find(|key| *key == view)
+        .ok_or_else(|| refuse("設定画の方向を確認してください。"))
+}
+
+// Only expand the model being edited. A front-only association stays a
+// string so older projects need no bulk migration. Never delete an image.
+struct ReferenceLinks {
+    index: Map<String, Value>,
+    model: String,
+    views: Map<String, Value>,
+}
+
+impl ReferenceLinks {
+    fn read(folder: &Path, model: String) -> Result<Self> {
+        let mut index = references(folder)?;
+        let views = match index.remove(&model) {
+            None => Map::new(),
+            Some(name @ Value::String(_)) => Map::from_iter([("front".to_owned(), name)]),
+            Some(Value::Object(map)) => map,
+            Some(_) => return Err(refuse(REFS)),
+        };
+        if VIEWS
+            .iter()
+            .any(|view| views.get(*view).is_some_and(|v| !v.is_string()))
+        {
+            return Err(refuse(REFS));
+        }
+        Ok(Self {
+            index,
+            model,
+            views,
+        })
+    }
+
+    fn save(mut self, folder: &Path) -> Result<()> {
+        if !self.views.is_empty() {
+            let value = if self.views.len() == 1 && self.views.contains_key("front") {
+                self.views.remove("front").unwrap()
+            } else {
+                Value::Object(self.views)
+            };
+            self.index.insert(self.model, value);
+        }
+        write_json(
+            &folder.join("References/index.json"),
+            &Value::Object(self.index),
+        )
+    }
 }
 
 type Record = (String, String, Value, Value);

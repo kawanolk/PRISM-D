@@ -1,6 +1,12 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod ai;
+mod dcc;
+#[cfg(windows)]
+mod desktop;
 mod http;
+mod mcp;
 mod notes;
 mod store;
 
@@ -17,6 +23,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
+// Executables are fixed by the local launcher before any MCP input is read.
+static ENGINES: std::sync::OnceLock<[Option<PathBuf>; 2]> = std::sync::OnceLock::new();
+fn engine_executable(engine: &str) -> Option<PathBuf> {
+    let i = match engine {
+        "blender" => 0,
+        "angelo" => 1,
+        _ => return None,
+    };
+    ENGINES
+        .get()?
+        .get(i)?
+        .clone()
+        .filter(|p| p.is_absolute() && p.is_file())
+}
 const LOCK: &str = "astra-server.lock";
 const INFO: &str = "astra-server.json";
 const HELP: &str = "PRISM-D ローカルビューア
@@ -28,7 +48,14 @@ const HELP: &str = "PRISM-D ローカルビューア
                       （Linux などでは astra）フォルダがある場合は、移動せずに
                       そのフォルダを引き続き使います）
   --port N            待ち受けポート（既定 18748、0 で自動割り当て）
-  --no-open           ブラウザを開かない（データフォルダが使用中ならエラー）
+  --browser           Windows でも既定のブラウザで開く
+  --no-open           画面を開かずローカルサーバーだけ起動
+  --mcp               MCP を標準入出力で起動（Windows は検査時に自動接続）
+  --api METHOD        AI 用の操作を 1 件実行し JSON を標準出力に返す
+  --json JSON         --api の引数（既定は {}）
+  --blender-exe PATH  Blender の実行ファイル（既定 BLENDER_EXE）
+  --angelo-exe PATH   Angelo の実行ファイル（既定 ANGELO_EXE）
+  --project ID        AI 操作の作業 ID（既定は起動中の作業、未起動時は標準）
   --idle-seconds N    無操作で終了するまでの秒数（既定 600、0 で無効）
   -h, --help          このヘルプを表示
 ";
@@ -38,7 +65,13 @@ struct Options {
     port: u16,
     explicit_port: bool,
     open: bool,
+    browser: bool,
+    mcp: bool,
+    api: Option<String>,
+    input: Option<String>,
+    project: Option<String>,
     idle: u64,
+    engines: [Option<PathBuf>; 2],
 }
 
 fn main() -> ExitCode {
@@ -46,6 +79,14 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("prism-d: {e:#}");
+            #[cfg(windows)]
+            if env::args_os().len() == 1 {
+                rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Error)
+                    .set_title("PRISM-D を起動できませんでした")
+                    .set_description(format!("{e:#}"))
+                    .show();
+            }
             ExitCode::FAILURE
         }
     }
@@ -55,10 +96,34 @@ fn run() -> Result<()> {
     let Some(opts) = parse()? else {
         return Ok(());
     };
+    let _ = ENGINES.set(opts.engines);
     let dir = match opts.data_dir {
         Some(dir) => dir,
         None => default_dir()?,
     };
+    if opts.mcp || opts.api.is_some() {
+        #[cfg(windows)]
+        if opts.mcp {
+            return ai::run_mcp(&dir, opts.project.as_deref());
+        }
+        let call = |method: &str, input| ai::call(&dir, opts.project.as_deref(), method, input);
+        #[cfg(not(windows))]
+        if opts.mcp {
+            return mcp::run(call);
+        }
+        let input = opts.input.as_deref().unwrap_or("{}");
+        if input.len() > ai::MAX_INPUT {
+            bail!("JSON 引数が大きすぎます")
+        }
+        let result = call(opts.api.as_deref().unwrap(), serde_json::from_str(input)?)?;
+        let text = serde_json::to_string(&result)?;
+        if text.len() > ai::MAX_OUTPUT {
+            bail!("応答が 8 MiB を超えました。MCP のページ取得を使用してください。")
+        }
+        println!("{text}");
+        return Ok(());
+    }
+    let desktop = cfg!(windows) && opts.open && !opts.browser;
     fs::create_dir_all(&dir)
         .with_context(|| format!("データフォルダを作成できません: {}", dir.display()))?;
     let lock = OpenOptions::new()
@@ -72,7 +137,11 @@ fn run() -> Result<()> {
         if e.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
             return Err(e).context("データフォルダをロックできません");
         }
-        return reopen(&dir, opts.open);
+        // A racing MCP launch must never focus or take over an existing window.
+        if env::var_os("PRISM_MCP_OWNER").is_some() {
+            bail!("別の PRISM-D が起動中です。");
+        }
+        return reopen(&dir, opts.open, desktop);
     }
     let store = store::Store::new(dir.clone())?;
     let server = match tiny_http::Server::http(("127.0.0.1", opts.port)) {
@@ -95,16 +164,24 @@ fn run() -> Result<()> {
     let url = format!("http://127.0.0.1:{port}/");
     print_url(&url);
     let instance = uuid::Uuid::new_v4().to_string();
-    if let Err(e) = write_info(&dir, port, &instance) {
-        eprintln!("prism-d: 起動情報を保存できません: {e:#}");
-    }
-    if opts.open {
-        open(&url);
-    }
-    let idle = (opts.idle > 0).then(|| Duration::from_secs(opts.idle));
-    let state = Arc::new(http::State::new(store, port, instance.clone()));
-    let result = http::run(server, &state, idle);
-    state.close();
+    let key = desktop.then(|| uuid::Uuid::new_v4().to_string());
+    write_info(&dir, port, &instance, key.as_deref()).context("起動情報を保存できません")?;
+    let state = http::State::new(store, port, instance.clone());
+    let launch = || -> Result<()> {
+        #[cfg(windows)]
+        if let Some(key) = key {
+            return desktop::run(server, state, key, &dir, &url);
+        }
+        if opts.open {
+            open(&url);
+        }
+        let idle = (opts.idle > 0).then(|| Duration::from_secs(opts.idle));
+        let state = Arc::new(state);
+        let result = http::run(server, &state, idle);
+        state.close();
+        result
+    };
+    let result = launch();
     remove_info(&dir, &instance);
     drop(lock);
     result
@@ -116,7 +193,16 @@ fn parse() -> Result<Option<Options>> {
         port: 18748,
         explicit_port: false,
         open: true,
+        browser: false,
+        mcp: false,
+        api: None,
+        input: None,
+        project: None,
         idle: 600,
+        engines: [
+            env::var_os("BLENDER_EXE").map(PathBuf::from),
+            env::var_os("ANGELO_EXE").map(PathBuf::from),
+        ],
     };
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -141,11 +227,29 @@ fn parse() -> Result<Option<Options>> {
             }
             "--idle-seconds" => opts.idle = number(&mut args, name)?,
             "--no-open" => opts.open = false,
+            "--browser" => opts.browser = true,
+            "--blender-exe" => opts.engines[0] = Some(PathBuf::from(value(&mut args, name)?)),
+            "--angelo-exe" => opts.engines[1] = Some(PathBuf::from(value(&mut args, name)?)),
+            "--mcp" => opts.mcp = true,
+            "--api" => opts.api = Some(string_arg(&mut args, name)?),
+            "--json" => opts.input = Some(string_arg(&mut args, name)?),
+            "--project" => opts.project = Some(string_arg(&mut args, name)?),
             _ if name.starts_with("-psn_") => {}
             _ => bail!("不明な引数です: {name}（--help を参照）"),
         }
     }
+    if opts.mcp && opts.api.is_some()
+        || opts.input.is_some() && opts.api.is_none()
+        || opts.project.is_some() && !opts.mcp && opts.api.is_none()
+    {
+        bail!("--mcp または --api を選んでください。--json は --api 専用です。")
+    }
     Ok(Some(opts))
+}
+fn string_arg(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<String> {
+    value(args, name)?
+        .into_string()
+        .map_err(|_| anyhow!("{name} の引数は文字列で指定してください"))
 }
 
 fn value(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<OsString> {
@@ -220,7 +324,7 @@ fn dir_present(path: &Path) -> Result<bool> {
     })
 }
 
-fn reopen(dir: &Path, open_browser: bool) -> Result<()> {
+fn reopen(dir: &Path, open_browser: bool, _desktop: bool) -> Result<()> {
     if !open_browser {
         bail!(
             "データフォルダは既に別の PRISM-D が使用中です: {}",
@@ -230,6 +334,10 @@ fn reopen(dir: &Path, open_browser: bool) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(port) = running(dir, deadline) {
+            #[cfg(windows)]
+            if _desktop {
+                return ai::focus(dir);
+            }
             let url = format!("http://127.0.0.1:{port}/");
             print_url(&url);
             open(&url);
@@ -301,9 +409,13 @@ fn remove_info(dir: &Path, instance: &str) {
     }
 }
 
-fn write_info(dir: &Path, port: u16, instance: &str) -> Result<()> {
+fn write_info(dir: &Path, port: u16, instance: &str, key: Option<&str>) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut tmp, &json!({ "port": port, "instance": instance }))?;
+    let mut info = json!({ "port":port,"instance":instance });
+    if let Some(key) = key {
+        info["desktopKey"] = json!(key);
+    }
+    serde_json::to_writer(&mut tmp, &info)?;
     tmp.persist(dir.join(INFO))?;
     Ok(())
 }

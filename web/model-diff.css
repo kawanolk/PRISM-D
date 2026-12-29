@@ -1,0 +1,44 @@
+@layer layout {
+ #bar #diffOpen {gap:5px}
+ #diffStatus {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ #bar #diffOpen[aria-pressed=true] {background:var(--ui-selected);color:var(--ui-primary)}
+ .stage .diffSummary {
+  position:absolute;
+  z-index:3;
+  top:5px;
+  left:6px;
+  max-width:calc(100% - 12px);
+  max-height:calc(100% - 10px);
+  overflow:auto;
+  scrollbar-width:thin;
+  border:1px solid var(--ui-line);
+  border-radius:9px;
+  background:#fffffff5;
+  color:var(--ui-text);
+  font-size:12px;
+  line-height:1.55;
+  box-shadow:0 2px 12px #263e7512;
+ }
+ .diffSummary[open] {width:294px}
+ .diffSummary summary {padding:5px 9px;cursor:pointer;color:var(--ui-primary)}
+ .diffSummary :is(summary,input,button):focus-visible {outline:2px solid var(--ui-focus);outline-offset:-2px}
+ .diffSummary summary span {display:block;color:var(--ui-muted);font-size:11px}
+ .diffBody {padding:7px 9px 10px;border-top:1px solid var(--ui-line);overflow-wrap:anywhere}
+ .diffBody form,.diffBody label,.diffLegend {display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+ .diffBody label {border:0;font:inherit;padding:0;margin:0;flex:1;color:inherit}
+ .diffBody input {width:62px;min-width:40px;border:1px solid var(--ui-line-strong);border-radius:4px;padding:4px}
+ .diffBody button {background:var(--ui-selected);color:var(--ui-primary);font-size:12px;padding:6px}
+ .diffLegend {margin:9px 0;justify-content:space-between;font-size:10px;color:var(--ui-muted);gap:2px}
+ .diffLegend::before {
+  content:'';
+  width:100%;
+  height:5px;
+  background:linear-gradient(to right,#769ecf 0 29%,#ffbc24 29%,#ff2526 100%);
+ }
+ .diffResults p,.diffResults small {display:block;margin:6px 0;font-size:12px}
+ .diffResults small {color:var(--ui-muted);font-size:11px}
+ #diffClear {margin-top:9px;width:100%}
+ @media(max-width:1120px){#bar #diffOpen svg{display:none}}
+ @media(max-width:600px){#bar .tools:has(#diffOpen:not([hidden])){gap:3px}}
+ @media(forced-colors:active){#bar #diffOpen[aria-pressed=true]{outline:2px solid Highlight}}
+}

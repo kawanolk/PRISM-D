@@ -1163,8 +1163,8 @@ async function createTestArt() {
 async function testArt() {
   const art = await createTestArt();
   await closeInspection();
-  await page.locator('#double').click();
-  await page.locator('.B input[type="file"]:not(#artFile)').first().setInputFiles(art);
+  await page.locator('#repairMode').click();
+  await page.locator('.reference input[type="file"]').setInputFiles(art);
 
   // 画像の読み込み完了は、検証画面を開いたときのBの名前で判断する。
   for (let attempt = 0; attempt < 15; attempt += 1) {

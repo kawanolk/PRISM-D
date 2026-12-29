@@ -1,0 +1,38 @@
+@layer layout {
+  #rubric {width:min(720px,95vw);padding:0;max-height:92dvh}
+  #rubric[open] {display:flex;flex-direction:column}
+  .rubricTop,.rubricBottom {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px}
+  .rubricTop {border-bottom:1px solid var(--ui-line)}
+  .rubricTop h3 {margin:0;font-size:17px}
+  .rubricTop h3 svg {color:var(--ui-primary);width:20px;height:20px}
+  .rubricBottom {border-top:1px solid var(--ui-line)}
+  #rubricStatus {color:var(--ui-muted);font-size:12px;min-width:0}
+  #rubricStatus textarea {display:block;width:100%}
+  #rubricBody {overflow:auto;scrollbar-width:thin;padding:20px 24px;font-size:13px;line-height:1.65;outline-offset:-2px}
+  #rubricProfiles {display:flex;gap:4px;background:var(--ui-bg);padding:4px;border-radius:10px}
+  #rubricProfiles button {flex:1}
+  #rubricProfiles [aria-pressed=true] {background:var(--ui-selected);color:var(--ui-primary)}
+  #rubricItems {display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:14px 0 6px;list-style:none;font-weight:600;font-size:14px}
+  #rubricItems li {display:flex;align-items:center;gap:7px}
+  #rubricItems li::before {content:"";width:5px;height:5px;border-radius:50%;background:var(--ui-blue)}
+  #rubric p {margin:4px 0 0}
+  #rubric h4 {font-size:14px;margin:20px 0 6px}
+  .rubricPass {margin-top:16px;background:var(--ui-bg);padding:12px 16px;border-left:3px solid var(--ui-blue);border-radius:0 9px 9px 0}
+  #rubric .rubricPass h4 {color:var(--ui-primary);font-size:12px;margin:0 0 2px}
+  .rubricPass strong {font-size:15px}
+  #rubric dl {display:grid;margin:0;grid-template-columns:max-content 1fr}
+  #rubric dt,#rubric dd {border-bottom:1px solid var(--ui-line);margin:0;padding:9px 0}
+  #rubric dt {padding-right:18px;font-weight:600}
+  #rubric dd {color:var(--ui-muted)}
+  #rubricHistory {margin-top:18px;padding:12px 16px;background:var(--ui-bg);border-radius:8px}
+  #rubricHistory summary {cursor:pointer;color:var(--ui-primary);font-weight:600}
+  #rubricHistory dd {text-align:right;font-variant-numeric:tabular-nums}
+  @media(max-width:840px) {#reviewCriteria span {display:none}}
+  @media(max-width:560px) {
+    #rubricBody,.rubricTop,.rubricBottom {padding:12px 14px}
+    #rubric #rubricChecks {display:block}
+    #rubricChecks dt {border:0;padding-bottom:0}
+    #rubricChecks dd {padding-top:2px}
+    .rubricBottom {flex-wrap:wrap;justify-content:flex-end;gap:6px}
+  }
+}

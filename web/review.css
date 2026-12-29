@@ -8,16 +8,16 @@
 #hiddenModels svg{width:15px}
 #bulk button{font-size:12px;padding:7px 8px}
 #hideRows{color:var(--ui-text);background:var(--ui-hover)}
-#hideRows:hover:enabled{background:#424c65}
+#hideRows:hover:enabled{background:var(--ui-selected)}
 #bulk button:disabled,.reviewDialog button:disabled{cursor:default;opacity:.45}
 .rowTools{display:flex;flex-direction:column;gap:2px;flex:none}
-.rowTools .visibility:hover{color:var(--ui-violet)}
+.rowTools .visibility:hover{color:var(--ui-blue)}
 #list .item:has(>input[type=checkbox])>div:nth-child(3){flex:1;min-width:0}
 #list .item:has(>input[type=checkbox]) .rowTools{display:none}
 
 /* ---------- Red pen ---------- */
 #redPen{gap:6px}
-#noteHistory{padding-inline:8px;margin-left:-6px}
+#noteHistory{padding-inline:8px;margin-left:0}
 .reviewDialog{
  width:min(1600px,96vw);height:94dvh;max-height:96dvh;max-width:98vw;
  padding:0;overflow:hidden;
@@ -25,6 +25,12 @@
 .reviewDialog[open]{display:flex;flex-direction:column}
 .reviewDialog::backdrop{background:#0e111cd9}
 .reviewTools,.reviewBottom{display:flex;align-items:center;gap:10px;padding:13px 18px;flex:none}
+#reviewEditor .reviewTools{flex-wrap:wrap;row-gap:5px}
+#edgeGuide{padding:5px 16px 8px;font-size:12px;line-height:1.7;color:var(--ui-muted);flex:none}
+#edgeGuide span{display:inline-flex;align-items:center;gap:5px;margin-right:13px;font-weight:600}
+#edgeGuide span::before{content:'';width:24px;border-top:3px solid #125eff}
+#edgeGuide span+span::before{border-top:3px dashed #e95a0d}
+#inkStatus{overflow-wrap:anywhere;max-height:3em;overflow:auto}
 .reviewTools h3{margin:0 10px 0 0;font-size:16px;white-space:nowrap}
 #reviewTitle svg{color:#ff8d9f}
 .reviewTools label{background:transparent;padding:0;margin:0 5px;border:none;white-space:nowrap;font-size:12px}
@@ -87,11 +93,16 @@
  .reviewTools{gap:2px}
  #reviewEditor .reviewTools label{font-size:0;gap:0}
  #inkWidth{width:50px}
+ #edgeGuide{padding:3px 8px 5px;font-size:11px}
  #savedInfo>div{flex-basis:100%}
  .copyTools{flex-basis:100%;justify-content:center}
 }
 @media(max-width:900px){
- #bar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden}
+ #bar{overflow-x:auto;overflow-y:hidden}
  #bar>button,#bar>.group{flex:none}
 }
+}
+@layer theme {
+ #edgeTools [data-ink=sharp][aria-pressed=true]{background:#e3e9fa;color:#234bc3}
+ #edgeTools [data-ink=seam][aria-pressed=true]{background:#ffebda;color:#9e3707}
 }

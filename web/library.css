@@ -1,0 +1,22 @@
+@layer layout {
+ #list {overflow-anchor:none}
+ .libraryTree {position:relative}
+ .libraryLine {position:absolute;inset-inline:0}
+ .libraryLine > .item {height:calc(100% - 3px);margin:0}
+ #list .libraryFolder {
+  width:100%;
+  height:calc(100% - 3px);
+  padding:0 10px 0 5px;
+  justify-content:flex-start;
+  gap:6px;
+ }
+ .libraryFolder span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .libraryFolder small {margin-inline-start:auto;font-size:11px;font-variant-numeric:tabular-nums}
+ .libraryFolder .lucide-chevron-right {width:14px;height:14px}
+ .libraryFolder[aria-expanded=true] .lucide-chevron-right {transform:rotate(90deg)}
+}
+@layer theme {
+ #list .libraryFolder {color:#455374;border-radius:8px}
+ #list .libraryFolder:hover {background:#f0f4ff}
+ #list .libraryFolder.containsSelection {color:var(--ui-blue);background:var(--ui-selected)}
+}

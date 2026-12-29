@@ -12,6 +12,14 @@
 !/.github/workflows/build.yml
 
 # Rust crate
+!/.cargo/
+!/.cargo/config.toml
+!/.github/DESKTOP.md
+!/.github/BRIDGE.md
+!/.github/AI-WORKFLOW.md
+!/scripts/prism_bridge.py
+!/tests/bridge*.py
+!/scripts/build-windows.ps1
 !/Cargo.toml
 !/Cargo.lock
 !/build.rs
@@ -30,6 +38,8 @@
 # Web front end
 !/web/
 !/web/index.html
+!/web/panel.html
+!/web/rubric.json
 !/web/*.js
 !/web/*.css
 !/vendor/

@@ -1,7 +1,7 @@
 /* The CV panel. The layer order is declared in style.css. */
 @layer vision {
 #visionOpen {
-  color: var(--ui-mint);
+  color: var(--ui-muted);
   font-weight: 700;
   letter-spacing: .04em;
 }
@@ -16,7 +16,7 @@
   --vision-line: var(--ui-line);
   --vision-muted: var(--ui-muted);
   --vision-aqua: var(--ui-mint);
-  --vision-lilac: var(--ui-violet);
+  --vision-lilac: var(--ui-blue);
   --vision-max: 46vh;
   position: fixed;
   z-index: 60;
@@ -29,10 +29,10 @@
   max-height: calc(100vh - var(--vision-top, 56px) - 12px);
   overflow: hidden;
   color: var(--ui-text);
-  background: #131621f5;
+  background: var(--ui-panel);
   border: 1px solid var(--vision-line);
   border-radius: 12px;
-  box-shadow: 0 18px 50px #000a;
+  box-shadow: 0 18px 50px var(--ui-line-strong);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -174,7 +174,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #e4edf8;
+  color: var(--ui-text);
   cursor: pointer;
 }
 
@@ -263,7 +263,7 @@
 
 #visionPanel .vision-warning {
   padding: 7px 10px;
-  color: #ffdf9e;
+  color: var(--ui-gold);
   background: #ffc45a17;
   border-left: 3px solid #ffc45a;
   border-radius: 4px;
@@ -291,7 +291,7 @@
 }
 
 #visionPanel #visionStatus[data-kind="error"] {
-  color: #ff9daa;
+  color: var(--ui-danger);
 }
 
 /* The width is limited by the ratio so tall images fit without distortion. */

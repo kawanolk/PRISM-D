@@ -1,0 +1,75 @@
+@layer theme {
+#proposalDialog {
+  width:min(780px,95vw);
+  max-height:94dvh;
+  padding:0;
+  border:1px solid #dde4f2;
+  border-radius:15px;
+  color:#263551;
+  color-scheme:light;
+  background:white;
+  box-shadow:0 18px 65px #24345635;
+}
+#proposalDialog[open] {display:flex;flex-direction:column}
+#proposalDialog::backdrop {background:#1d2f564d}
+#proposalDialog :is(button,pre,select,textarea):focus-visible {outline:2px solid var(--ui-primary);outline-offset:2px}
+#proposalDialog :is(button,pre,select,textarea) {border-radius:8px}
+#proposalDialog :is(.proposalTop,.proposalActions,.proposalOptions) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  color:#455374;
+  font-size:13px;
+}
+#proposalDialog :is(.proposalTop,.proposalActions) {padding:14px 22px;flex:none}
+#proposalDialog .proposalTop {border-bottom:1px solid #dde4f2}
+#proposalTitle {margin:0;font-size:17px;color:#263551}
+#proposalTitle svg {color:var(--ui-primary);width:20px;height:20px}
+#proposalClose {padding:7px}
+#proposalClose:hover {background:var(--ui-selected);color:var(--ui-primary)}
+.proposalBody {padding:16px 22px;overflow:auto;scrollbar-width:thin}
+.proposalOptions {flex-wrap:wrap}
+#proposalMethod {margin:0;width:auto;max-width:100%;flex:none;padding:7px 10px;border:1px solid #c2cde0;background:white;color:#263551;font-size:13px}
+.proposalTrees {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}
+.proposalTrees>div {border:1px solid #dde4f2;border-radius:9px}
+.proposalTrees b {display:block;font-size:13px;padding:8px 12px;border-radius:8px 8px 0 0;background:#f3f6fc;color:#455374}
+#proposalAfter {background:var(--ui-selected);color:#2e51d1}
+.proposalTrees pre {
+  height:clamp(110px,21dvh,230px);
+  height:clamp(110px,calc(round(down,21dvh,20px) + 10px),230px);
+  margin:0;
+  padding:10px 12px;
+  font:13px/20px Consolas,Menlo,'Yu Gothic UI',monospace;
+  user-select:text;
+  overflow:auto;
+  scrollbar-width:thin;
+}
+#proposalRule {margin:8px 0 15px;font-size:12px;color:#455374}
+#proposalDialog label {display:block;margin:12px 0 6px;padding:0;background:none;border:0;color:#263551;font-size:13px;font-weight:600}
+#proposalDialog textarea {
+  display:block;
+  resize:vertical;
+  width:100%;
+  min-height:50px;
+  padding:8px 11px;
+  font:inherit;
+  font-size:13px;
+  line-height:1.55;
+  color:#263551;
+  border:1px solid #c2cde0;
+  scrollbar-width:thin;
+}
+#proposalPrompt {background:#f7f9fd}
+.proposalActions {border-top:1px solid #dde4f2}
+#proposalNotice {font-size:12px}
+#proposalCopy {background:var(--ui-primary);color:white;padding:10px 16px}
+#proposalCopy:hover {background:#2446d9}
+@media(max-width:600px){
+  #proposalDialog :is(.proposalTop,.proposalBody,.proposalActions) {padding:12px 14px}
+  .proposalTrees {grid-template-columns:minmax(0,1fr);gap:10px}
+  .proposalTrees pre {height:130px}
+  #proposalDialog .proposalActions {flex-wrap:wrap;gap:7px}
+  #proposalCopy {margin-left:auto}
+}
+}

@@ -1,527 +1,120 @@
-/*
- * PRISM-D design system: color, depth and state for the app shell.
- *
- * The layer order is declared at the top of style.css. The `theme` layer beats
- * `layout` (style.css and review.css) whatever the specificity, so a hover,
- * focus or disabled color set there needs its counterpart here. The `vision`
- * and `inspection` layers come later and take only the tokens from this file.
- *
- * This file must not change the size of anything around .stage, because panel
- * size drives the camera framing and the red pen coordinates. Rings are drawn
- * with inset shadows, not borders, for the same reason. The light model
- * viewport and the reference background keep their original colors.
- *
- * Accents: violet = selection and primary action, mint = adopted and live,
- *          gold = favorites and focus, rose = red pen and destructive action.
- */
-
-/* ---------- Tokens ---------- */
+/* Shared surfaces. Selection follows the library's pale blue row and blue ink. */
 @layer tokens {
 :root {
-  /* Surfaces, from the back to the front */
-  --ui-sunken: #0e111a;
-  --ui-field: #11151f;
-  --ui-chrome: #131621;
-  --ui-bg: #171b26;
-  --ui-panel: #1b1f2c;
-  --ui-raised: #242a3a;
-  --ui-hover: #30374b;
-
-  /* Lines */
-  --ui-line: #343a4b;
-  --ui-line-strong: #4b536a;
-
-  /* Text */
-  --ui-text: #eceef9;
-  --ui-muted: #b4bbcf;
-
-  /* Accents: text color, tinted fill, ring */
-  --ui-violet: #cec1ff;
-  --ui-violet-fill: #37305c;
-  --ui-violet-ring: #8570dc;
-  --ui-violet-solid: #6b52d4;
-  --ui-violet-solid-hover: #765de0;
-
-  --ui-mint: #72e2ce;
-  --ui-mint-fill: #17413f;
-  --ui-mint-ring: #35877d;
-  --ui-mint-hover: #98eedf;
-  --ui-on-mint: #0d2420;
-  --ui-mint-on-light: #12635e;
-
-  --ui-gold: #ffd08a;
-  --ui-gold-fill: #443622;
-  --ui-gold-ring: #927142;
-
-  --ui-rose: #ffbdc3;
-  --ui-rose-fill: #492b3c;
-  --ui-rose-ring: #8d4c64;
-  --ui-danger: #ffa3ac;
-  --ui-danger-solid: #a93951;
-
-  /* Panel letters */
-  --ui-panel-a: #785add;
-  --ui-panel-b: #118579;
-
-  /* Focus */
-  --ui-focus: #f6d488;
-  --ui-focus-on-light: #5a41c4;
-
-  /* Shape, depth and motion */
+  color-scheme: light;
+  --ui-sunken: #edf1fa;
+  --ui-field: #fff;
+  --ui-chrome: #fff;
+  --ui-bg: #f6f8ff;
+  --ui-panel: #fff;
+  --ui-raised: #f0f3fc;
+  --ui-hover: #ebeffa;
+  --ui-line: #dde3f0;
+  --ui-line-strong: #cbd4e7;
+  --ui-text: #25334f;
+  --ui-muted: #5d6579;
+  --ui-blue: #4a6fd6;
+  --ui-selected: #e3e9fa;
+  --ui-primary: #3557cc;
+  --ui-focus: #345dce;
+  --ui-mint: #146f68;
+  --ui-mint-fill: #dff3ed;
+  --ui-mint-hover: #105b56;
+  --ui-on-mint: #fff;
+  --ui-gold: #955c0d;
+  --ui-gold-fill: #fff1d1;
+  --ui-rose: #ac314b;
+  --ui-rose-fill: #fce6ea;
+  --ui-rose-ring: #d3536d;
+  --ui-danger: #ba3448;
+  --ui-panel-a: #4166d4;
+  --ui-panel-b: #22798a;
   --ui-radius-s: 7px;
-  --ui-radius-m: 9px;
+  --ui-radius-m: 10px;
   --ui-radius-l: 14px;
-  --ui-edge: inset 0 1px 0 #ffffff14;
-  --ui-shadow-s: 0 1px 3px #05071080;
-  --ui-shadow-m: 0 8px 26px #0507108c;
-  --ui-shadow-l: 0 24px 80px #000a;
-  --ui-fast: 130ms ease-out;
+  --ui-shadow-m: 0 6px 24px #24396224;
+  --ui-shadow-l: 0 20px 70px #1c2c5533;
+  accent-color: var(--ui-primary);
 }
 }
-
 @layer theme {
-/* ---------- Foundations ---------- */
-body {
-  background: var(--ui-bg);
-  color: var(--ui-text);
-}
-
-/* Native controls and scrollbars follow the dark surfaces. */
-aside,
-.workDialog,
-.reviewDialog,
-#groupDialog,
-#visionPanel {
-  color-scheme: dark;
-}
-
-:is(body > header, aside, #bar, article > footer) button,
-#list .item {
-  transition: background-color var(--ui-fast), color var(--ui-fast), box-shadow var(--ui-fast);
-}
-
-:is(button, select, input, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--ui-focus);
-  outline-offset: 2px;
-}
-
-/* The buttons over the light viewport need a dark ring. */
-#views button:focus-visible {
-  outline-color: var(--ui-focus-on-light);
-}
-
-#views .B .heading :is(#openArt, #pinArt, #restoreArt):focus-visible {
-  outline-color: var(--ui-mint-on-light);
-}
-
-aside :is(button, select, .item):focus-visible {
-  outline-offset: 1px;
-}
-
-/* These rows clip or sit close together, so the ring goes inside. */
-#bar button:focus-visible,
-#angles button:focus-visible,
-#projectList button:focus-visible {
-  outline-offset: -2px;
-}
-
-/* ---------- Primary actions ---------- */
-#open,
-#commitGroup,
-.workPrimary,
-.reviewPrimary {
-  background: var(--ui-violet-solid);
-  color: #fff;
-  box-shadow: var(--ui-edge), var(--ui-shadow-s);
-}
-
-#open:hover:enabled,
-#commitGroup:hover:enabled,
-.workPrimary:hover:enabled,
-.reviewPrimary:hover:enabled {
-  background: var(--ui-violet-solid-hover);
-}
-
-/* ---------- App header ---------- */
-body > header {
-  border-bottom-color: var(--ui-line);
-  background: linear-gradient(180deg, #191d2b, var(--ui-chrome));
-}
-
-body > header > b {
-  color: var(--ui-muted);
-  font-weight: 600;
-}
-
-#switchWork,
-#newWork {
-  border-color: var(--ui-line-strong);
-  background: var(--ui-raised);
-  color: var(--ui-text);
-}
-
-#switchWork:hover:enabled,
-#newWork:hover:enabled {
-  border-color: var(--ui-violet-ring);
-  background: var(--ui-hover);
-}
-
-#newWork svg {
-  color: var(--ui-violet);
-}
-
-#localState {
-  background: var(--ui-mint-fill);
-  color: var(--ui-mint);
-}
-
-:is(#localModels, #hiddenModels)[aria-pressed="true"] {
-  background: var(--ui-violet-fill);
-  color: var(--ui-violet);
-  box-shadow: inset 0 0 0 1px var(--ui-violet-ring);
-}
-
-#exit:hover:enabled {
-  background: var(--ui-rose-fill);
-  color: var(--ui-rose);
-}
-
-/* ---------- Library ---------- */
-aside {
-  border-right-color: var(--ui-line);
-  background: var(--ui-panel);
-}
-
-#count {
-  color: var(--ui-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-aside > label {
-  border-color: var(--ui-line-strong);
-  background: var(--ui-field);
-  color: var(--ui-muted);
-}
-
-/* The frame around the search field shows its focus. */
-aside > label:focus-within {
-  border-color: var(--ui-violet-ring);
-  box-shadow: 0 0 0 3px #8570dc40;
-}
-
-#search {
-  color: var(--ui-text);
-}
-
-#search:focus-visible {
-  outline: none;
-}
-
-#search::placeholder {
-  color: #98a1b8;
-}
-
-aside nav {
-  border-bottom-color: var(--ui-line);
-  color: var(--ui-muted);
-}
-
-aside nav button.on {
-  background: var(--ui-violet-fill);
-  color: var(--ui-violet);
-  box-shadow: inset 0 0 0 1px var(--ui-violet-ring);
-}
-
-aside nav button[data-filter="adopted"].on {
-  background: var(--ui-mint-fill);
-  color: #bcfff0;
-  box-shadow: inset 0 0 0 1px var(--ui-mint-ring);
-}
-
-aside nav button[data-filter="fav"].on {
-  background: var(--ui-gold-fill);
-  color: var(--ui-gold);
-  box-shadow: inset 0 0 0 1px var(--ui-gold-ring);
-}
-
-#organize select {
-  border-color: var(--ui-line-strong);
-  background: var(--ui-raised);
-  color: var(--ui-text);
-}
-
-#editGroups,
-#assign {
-  background: var(--ui-violet-fill);
-  color: var(--ui-violet);
-}
-
-#editGroups:hover:enabled,
-#assign:hover:enabled {
-  background: #443b70;
-}
-
-#quality {
-  color: var(--ui-muted);
-}
-
-#quality button {
-  background: var(--ui-raised);
-  color: var(--ui-text);
-}
-
-#quality button:hover {
-  background: var(--ui-hover);
-}
-
-#quality.lite,
-#quality.lite button {
-  color: var(--ui-gold);
-}
-
-#quality.lite button {
-  background: var(--ui-gold-fill);
-  box-shadow: inset 0 0 0 1px var(--ui-gold-ring);
-}
-
-.previewTag {
-  background: var(--ui-gold-fill);
-  color: var(--ui-gold);
-  box-shadow: inset 0 0 0 1px var(--ui-gold-ring), var(--ui-shadow-s);
-}
-
-#list .item:hover {
-  background: var(--ui-raised);
-}
-
-#list .item.selectedPart:not(.A, .B) {
-  background: #193335;
-}
-
-#list .item.selectedPart:not(.A, .B):hover {
-  background: #1f3f41;
-}
-
-/* A and B keep the colors of their panels. */
-#list .item.A {
-  border-color: var(--ui-violet-ring);
-  background: linear-gradient(90deg, #3b3463, #2c2a47);
-  box-shadow: inset 3px 0 0 #a992ff, var(--ui-shadow-s);
-}
-
-#list .item.B {
-  border-color: var(--ui-mint-ring);
-  background: linear-gradient(90deg, #1a444a, #193239);
-  box-shadow: inset 3px 0 0 #4dc7bc, var(--ui-shadow-s);
-}
-
-.item :is(img, .thumb) {
-  box-shadow: 0 0 0 1px #0004;
-}
-
-/* ---------- Toolbar and footer ---------- */
-#bar,
-article > footer {
-  background: var(--ui-bg);
-  color: var(--ui-muted);
-}
-
-#bar .group,
-#angles,
-.reviewTools .group {
-  background: var(--ui-sunken);
-  box-shadow: inset 0 0 0 1px var(--ui-line);
-}
-
-#bar .group .on {
-  background: var(--ui-violet-solid);
-  color: #fff;
-  box-shadow: var(--ui-edge), var(--ui-shadow-s);
-}
-
-#angles .on {
-  background: var(--ui-violet-fill);
-  color: var(--ui-violet);
-  box-shadow: inset 0 0 0 1px var(--ui-violet-ring);
-}
-
-/* Camera link and auto rotation are running states, not view modes. */
-#link.on,
-#spin.on {
-  background: var(--ui-mint-fill);
-  color: var(--ui-mint);
-  box-shadow: inset 0 0 0 1px var(--ui-mint-ring);
-}
-
-#inspectionOpen {
-  background: #1d3634;
-  color: #a9e5cf;
-}
-
-#inspectionOpen:hover:enabled {
-  background: #25494a;
-}
-
-#visionOpen:not([aria-expanded="true"]) {
-  background: #1a3440;
-}
-
-#visionOpen:not([aria-expanded="true"]):hover {
-  background: #224653;
-}
-
-#redPen {
-  background: var(--ui-rose-fill);
-  color: var(--ui-rose);
-}
-
-#redPen:is(:hover, :focus-visible) {
-  background: #60364b;
-  color: #ffe3e6;
-}
-
-/* ---------- Controls over the viewport ---------- */
-.modes button.on {
-  background: var(--c);
-  color: #fff;
-}
-
-.heading .letter,
-.tag {
-  box-shadow: var(--ui-edge), var(--ui-shadow-s);
-}
-
-/* ---------- Dialogs ---------- */
-.workDialog,
-.reviewDialog,
-#groupDialog,
-#adoptDialog,
-#discardInk {
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-l);
-  background: var(--ui-panel);
-  color: var(--ui-text);
-  box-shadow: var(--ui-edge), var(--ui-shadow-l);
-}
-
-:is(.workDialog, #groupDialog, #adoptDialog, #discardInk) p {
-  color: var(--ui-muted);
-}
-
-:is(.workDialog, #groupDialog, .reviewDialog) :is(select, input:not([type="range"]), textarea) {
-  border: 1px solid var(--ui-line-strong);
-  background: var(--ui-field);
-  color: var(--ui-text);
-}
-
-/* Secondary choices look like buttons without competing with the primary. */
-.workActions button:not(.workPrimary),
-#groupForm > div button:not(#commitGroup),
-#adoptCancel,
-#keepInk {
-  background: var(--ui-raised);
-  box-shadow: inset 0 0 0 1px var(--ui-line-strong);
-}
-
-.workActions button:not(.workPrimary):hover,
-#groupForm > div button:not(#commitGroup):hover,
-#adoptCancel:hover,
-#keepInk:hover {
-  background: var(--ui-hover);
-}
-
-#loseInk {
-  background: var(--ui-danger-solid);
-  color: #fff;
-}
-
-#loseInk:hover {
-  background: #b9425c;
-}
-
-.workError:not(:empty) {
-  padding: 8px 12px;
-  border-left: 3px solid var(--ui-danger);
-  border-radius: 4px;
-  background: #3a2430;
-  color: #ffb9b3;
-}
-
-#projectList {
-  border-color: var(--ui-line);
-  background: var(--ui-field);
-}
-
-#projectList [aria-current] {
-  background: var(--ui-violet-fill);
-  color: var(--ui-violet);
-  box-shadow: inset 3px 0 0 var(--ui-violet-ring);
-}
-
-/* ---------- Red pen ---------- */
-.reviewTools {
-  border-bottom: 1px solid var(--ui-line);
-}
-
-.reviewBottom {
-  border-top: 1px solid var(--ui-line);
-}
-
-.reviewPaper {
-  padding-block: 10px;
-  background: var(--ui-sunken);
-}
-
-.reviewTools button[aria-pressed="true"] {
-  background: #623449;
-  color: #ffdee4;
-  box-shadow: inset 0 0 0 1px var(--ui-rose-ring);
-}
-
-.copyTools button:not(.reviewPrimary) {
-  background: var(--ui-raised);
-}
-
-.copyTools button:not(.reviewPrimary):hover:enabled {
-  background: var(--ui-hover);
-}
-
-/* ---------- Notifications ---------- */
-#toast {
-  background: var(--ui-raised);
-  color: var(--ui-text);
-  box-shadow: inset 0 0 0 1px var(--ui-line-strong), var(--ui-shadow-m);
-}
-
-/* ---------- Small windows ---------- */
-@media (max-width: 920px) {
-  /* The library floats over the viewport here. */
-  aside {
-    box-shadow: var(--ui-shadow-m);
-  }
-}
-
-@media (max-width: 700px) {
-  .reviewPaper {
-    padding-block: 4px;
-  }
-}
-
-/* ---------- User preferences ---------- */
-@media (prefers-reduced-motion: reduce) {
-  :is(body > header, aside, #bar, article > footer) button,
-  #list .item {
-    transition: none;
-  }
-}
-
-/* Forced colors drop fills and shadows, so states need an outline. */
-@media (forced-colors: active) {
-  :is(#bar, aside nav, #angles, .modes) button.on,
-  button[aria-pressed="true"],
-  #list .item:is(.A, .B) {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
-  }
+body {background:var(--ui-bg);color:var(--ui-text)}
+:is(button,select,input,textarea,summary,[tabindex]):focus-visible {
+  outline:2px solid var(--ui-focus);
+  outline-offset:1px;
+}
+:is(#bar,#list,#angles,#projectList) button:focus-visible {outline-offset:-2px}
+body>header,#bar,article>footer {background:var(--ui-panel);color:var(--ui-muted)}
+header strong,aside h3 {color:var(--ui-text)}
+#switchWork {background:var(--ui-field);border-color:var(--ui-line);color:var(--ui-text)}
+#switchWork:hover,#newWork:hover {background:var(--ui-hover)}
+#localState {display:inline-flex;align-items:center;gap:7px;color:var(--ui-muted);font-size:12px;margin-right:8px}
+#localState::before {content:'';width:7px;height:7px;background:#269777;border-radius:50%}
+#exit:hover,#loseInk {color:var(--ui-rose);background:var(--ui-rose-fill)}
+#open,#commitGroup,.workPrimary,.reviewPrimary {
+  color:white;
+  background:var(--ui-primary);
+}
+:is(#open,#commitGroup,.workPrimary,.reviewPrimary):hover:enabled {background:#294aba}
+aside {background:var(--ui-bg);color:var(--ui-muted)}
+#count,#hiddenCount {font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--ui-muted)}
+#proposal {background:var(--ui-panel);color:var(--ui-primary);border:1px solid var(--ui-line-strong)}
+#proposal:hover {background:var(--ui-selected)}
+aside>label {background:var(--ui-field);border-color:var(--ui-line-strong)}
+aside>label:focus-within {border-color:var(--ui-blue);box-shadow:0 0 0 3px #3557cc15}
+#search {color:var(--ui-text)}
+#search::placeholder {color:#767e94}
+#search:focus-visible {outline:none}
+#organize select {background:var(--ui-panel)}
+:is(#editGroups,#assign,#hideRows,#quality button) {color:var(--ui-text);background:var(--ui-hover)}
+:is(#editGroups,#assign,#hideRows,#quality button):hover:enabled {background:var(--ui-selected);color:var(--ui-primary)}
+#quality.lite,.previewTag,#quality.lite button {color:var(--ui-gold);background:var(--ui-gold-fill)}
+#list .item {color:var(--ui-text)}
+#list .item:hover {background:var(--ui-hover)}
+.item :is(img,.thumb) {color:#61769f;background:#e9eef9}
+.item img {background:white;box-shadow:inset 0 0 0 1px var(--ui-line)}
+.item .rowTools button {color:#727f99}
+.item .rowTools button:hover {background:white;color:var(--ui-primary)}
+.item button.fav {color:var(--ui-gold)}
+.item .targets button {border:1px solid var(--ui-line-strong);color:var(--ui-muted);background:#ffffffab}
+.item .targets button:hover {background:white;border-color:var(--ui-blue);color:var(--ui-primary)}
+.item .targets button[aria-pressed=true] {color:white;background:var(--ui-primary);border-color:transparent}
+#list .item.placed .thumb {background:#fff}
+.modelActions {color:var(--ui-muted)}
+#bar .group,#angles,.reviewTools .group {background:var(--ui-bg);border:1px solid var(--ui-line);border-radius:10px}
+#save {color:var(--ui-primary)}
+#views .reference .heading>svg,#views #moveArt svg {color:var(--ui-blue)}
+#views .artTools #openArt {color:var(--ui-primary)}
+#views .artTools #restoreArt {color:var(--ui-muted)}
+#views .artTools #restoreArt:hover {color:var(--ui-danger);background:var(--ui-rose-fill)}
+:is(#bar,#angles,.modes,footer) button.on,
+aside nav button.on,aside :is(#localModels,#hiddenModels)[aria-pressed=true],
+#viewSwitches #double[aria-pressed=true],#organizeToggle[aria-expanded=true],#pinArt[aria-pressed=true],
+#projectList [aria-current],#projectList [aria-current] span,
+#list .item.placed {
+  color:var(--ui-blue);
+  background:var(--ui-selected);
+}
+#list .item.placed b {color:var(--ui-primary)}
+dialog {box-shadow:var(--ui-shadow-l)}
+dialog::backdrop,.workDialog::backdrop,.reviewDialog::backdrop {background:#18244666}
+.workError:not(:empty) {padding:8px 12px;color:var(--ui-rose);background:var(--ui-rose-fill);border-radius:6px}
+.workActions button:not(.workPrimary),#groupForm>div button:not(#commitGroup),#keepInk,.copyTools button:not(.reviewPrimary) {
+  background:var(--ui-raised);
+  box-shadow:inset 0 0 0 1px var(--ui-line);
+}
+:is(.workDialog,#groupDialog,.reviewDialog) :is(select,input:not([type=range]),textarea) {
+  border:1px solid var(--ui-line-strong);background:var(--ui-field);color:var(--ui-text);
+}
+#reviewTitle svg,#redPen svg {color:var(--ui-rose)}
+.reviewPaper {background:var(--ui-sunken)}
+.reviewTools button[aria-pressed=true] {background:var(--ui-rose-fill);color:var(--ui-rose)}
+#toast {background:#263550;color:white;box-shadow:var(--ui-shadow-m)}
+@media (max-width:920px) {
+  aside {box-shadow:var(--ui-shadow-m)}
+  header #localState {display:none}
+}
+@media (forced-colors:active) {
+  button.on,button[aria-pressed=true],#list .item.placed {outline:2px solid Highlight;outline-offset:-2px}
 }
 }

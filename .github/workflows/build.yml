@@ -55,6 +55,9 @@ jobs:
       - name: Install headless Chromium (playwright-core)
         run: npx --no-install playwright-core install chromium
 
+      - name: Library, memory and desktop bridge tests
+        run: node --test tests/library.cjs tests/proposal.cjs tests/memory.cjs tests/desktop-bridge.cjs tests/mesh-display.cjs tests/review-edges.cjs tests/review-layout.cjs tests/parts.cjs tests/model-diff.cjs tests/model-diff-browser.cjs
+
       - name: Stage Windows artifact
         shell: pwsh
         run: |
@@ -63,7 +66,9 @@ jobs:
           $licenses = Join-Path $stage 'licenses'
           New-Item -ItemType Directory -Path $licenses -Force | Out-Null
           Copy-Item -LiteralPath 'target/release/prism-d.exe' -Destination (Join-Path $stage 'PRISM-D.exe')
-          Copy-Item -LiteralPath 'THIRD_PARTY.md' -Destination $stage
+          Copy-Item -LiteralPath 'THIRD_PARTY.md','.github/DESKTOP.md','.github/INSPECTION-API.md','.github/BRIDGE.md','.github/AI-WORKFLOW.md' -Destination $stage
+          $tools = New-Item -ItemType Directory -Path (Join-Path $stage 'scripts')
+          Copy-Item -LiteralPath 'scripts/prism_bridge.py' -Destination $tools.FullName
           $notices = @(Get-ChildItem -Path 'licenses' -Filter '*.txt' -File)
           if ($notices.Count -eq 0) { throw 'licenses/*.txt not found' }
           $notices | Copy-Item -Destination $licenses

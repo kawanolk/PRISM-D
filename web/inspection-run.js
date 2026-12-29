@@ -531,12 +531,19 @@ function drawLegend(draw, entries, fontSize) {
 }
 
 async function runSurface(ctx) {
+  // geometry() creates independent arrays. This step only uses the worker's
+  // result afterwards, so transfer these buffers without copying them again.
+  const a = geometry(ctx.a, idsOf(ctx.target), true)
+  const b = geometry(ctx.b, idsOf(ctx.targetB), true)
+  const transfer = []
+  for (const mesh of [...a, ...b]) {
+    transfer.push(mesh.p.buffer, mesh.index.buffer)
+    if (mesh.uv) transfer.push(mesh.uv.buffer)
+    if (mesh.skin) transfer.push(mesh.skin.joints.buffer, mesh.skin.weights.buffer)
+  }
   const result = await runWorker(ctx, './inspection-dispatch.js', {
-    kind: 'surface',
-    a: geometry(ctx.a, idsOf(ctx.target), true),
-    b: geometry(ctx.b, idsOf(ctx.targetB), true),
-    options: ctx.step
-  })
+    kind: 'surface', a, b, options: ctx.step
+  }, transfer)
   addResult(ctx, result)
   const clay = await captureA(ctx, 'clay')
   for (const [key, label] of [['before', '変更前 B から A への距離'], ['after', '変更後 A から B への距離']]) {
@@ -597,12 +604,12 @@ async function runLines(ctx) {
 
 // ---- ワーカーと結果の整形 ----
 
-async function runWorker(ctx, file, message) {
+async function runWorker(ctx, file, message, transfer) {
   ctx.signal?.throwIfAborted()
   const start = performance.now()
   const worker = ctx.helpers.openWorker(file, ctx.signal)
   try {
-    return await worker.run(message)
+    return await worker.run(message, transfer)
   } finally {
     worker.close()
     ctx.helpers.record?.('worker', performance.now() - start)

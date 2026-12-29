@@ -1,0 +1,4 @@
+# WebView2Loader ships a Microsoft import library. Use Rust's bundled LLD
+# for GNU x64 too, including the test harness and the stdio-only entry point.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "linker=rust-lld", "-C", "link-self-contained=yes"]

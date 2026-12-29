@@ -850,7 +850,7 @@ function abortable(promise, signal) {
 function openWorker(file, signal) {
   const worker = new Worker(new URL(file, import.meta.url));
   return {
-    run(message) {
+    run(message, transfer = []) {
       const answer = new Promise((resolve, reject) => {
         worker.onmessage = ({data}) => {
           if (!data || data.error) {
@@ -864,7 +864,7 @@ function openWorker(file, signal) {
           reject(new Error(`計算処理でエラーが発生しました。${event.message ?? ''}`));
         };
         worker.onmessageerror = () => reject(new Error('計算結果を読み取れませんでした。'));
-        worker.postMessage(message);
+        worker.postMessage(message, transfer);
       });
       return abortable(answer, signal);
     },

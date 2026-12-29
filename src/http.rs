@@ -49,6 +49,7 @@ const SECURITY: [(&str, &str); 6] = [
 ];
 
 pub struct State {
+    pub assistant: Option<crate::ai::Endpoint>,
     store: Mutex<Store>,
     port: u16,
     instance: String,
@@ -61,6 +62,7 @@ pub struct State {
 impl State {
     pub fn new(store: Store, port: u16, instance: String) -> Self {
         Self {
+            assistant: None,
             store: Mutex::new(store),
             port,
             instance,
@@ -71,7 +73,7 @@ impl State {
         }
     }
 
-    fn with_store<T>(&self, f: impl FnOnce(&mut Store) -> T) -> Option<T> {
+    pub(crate) fn with_store<T>(&self, f: impl FnOnce(&mut Store) -> T) -> Option<T> {
         let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
         if self.closed.load(SeqCst) {
             return None;
@@ -243,6 +245,34 @@ fn post(state: &State, mut req: Request, parts: &[String]) {
         return status(req, 404);
     };
     match op.as_str() {
+        "desktop" => {
+            let Some(host) = state.assistant.as_ref() else {
+                return status(req, 404);
+            };
+            if header(&req, "Origin").is_some()
+                || header(&req, "X-Prism-Session").as_deref() != Some(&host.key)
+            {
+                return status(req, 403);
+            }
+            let Some(n) = req.body_length() else {
+                return status(req, 411);
+            };
+            if n > crate::ai::MAX_INPUT + 1024 {
+                return status(req, 413);
+            }
+            let mut bytes = vec![0; n];
+            if req.as_reader().read_exact(&mut bytes).is_err() {
+                return status(req, 400);
+            }
+            let Ok(data) = serde_json::from_slice(&bytes) else {
+                return status(req, 400);
+            };
+            let result = match (host.handle)(data) {
+                Ok(value) => json!({"result":value}),
+                Err(e) => json!({"error":e.to_string()}),
+            };
+            json(req, &result);
+        }
         "exit" => {
             json(req, &Value::Bool(true));
             state.stop.store(true, SeqCst);
@@ -250,6 +280,7 @@ fn post(state: &State, mut req: Request, parts: &[String]) {
         "import" => {
             let file = decode(&header(&req, "X-Astra-File").unwrap_or_default());
             let model = decode(&header(&req, "X-Astra-Model").unwrap_or_default());
+            let view = header(&req, "X-Astra-View");
             let (Some(file), Some(model)) = (file, model) else {
                 return status(req, 400);
             };
@@ -258,7 +289,10 @@ fn post(state: &State, mut req: Request, parts: &[String]) {
                 Some(_) => return status(req, 413),
                 None => return status(req, 411),
             };
-            let result = match state.with_store(|s| s.stage(&key, &file, &model, len)) {
+            let result = match state.with_store(|s| match view.as_deref() {
+                Some(view) => s.stage_view(&key, &file, &model, view, len),
+                None => s.stage(&key, &file, &model, len),
+            }) {
                 None => None,
                 Some(Err(e)) => Some(Err(e)),
                 Some(Ok(staged)) => {
@@ -275,7 +309,11 @@ fn post(state: &State, mut req: Request, parts: &[String]) {
             }
         }
         "workspace" | "adopt" | "review" | "selection" => {
-            let limit: usize = if op == "review" { 24 << 20 } else { 8 << 10 };
+            let limit: usize = match op.as_str() {
+                "review" => 24 << 20,
+                "workspace" => 64 << 10,
+                _ => 8 << 10,
+            };
             let len = match req.body_length() {
                 Some(0) => return status(req, 400),
                 Some(n) if n > limit => return status(req, 413),
