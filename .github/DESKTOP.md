@@ -14,6 +14,8 @@ Windows x64、WebGL 2、[Microsoft Edge WebView2 Runtime](https://developer.micr
 
 ### 保存先を選ぶ
 
+サイドバーで作業名を開き、各行の **一覧から外す** を押すと、確認後に登録だけを外せます。モデル、設定画、タグ、検査項目を含む元のフォルダは残ります。使用中の作業は保存後に標準ライブラリへ切り替わります。標準ライブラリは外せません。内蔵の作業は **一覧から外した作業を戻す**、外部の作業は **任意のフォルダを指定** から同じ場所を再登録してください。
+
 - 新しく作る場合は左のサイドバーで作業名の横の **新規作業 → 保存先を選ぶ** を押します。選んだ親フォルダに作業名のフォルダを作ります。作成前に表示されるフルパスを確認してください。
 - 既存の場所を使う場合は、サイドバーの作業名から **任意のフォルダを指定** を選びます。Windows のダイアログでフォルダを選び、確認画面で **開く** を押すと登録されます。登録した作業は作業名の一覧から再び選べます。
 - すでに PRISM-D の作業なら現在の設定を使います。Models がある場合はその配下を読み込みます。どちらもない場合、**このフォルダ直下と下位のモデルをそのまま使う** を選ぶと、ファイルを移動せずに閲覧でき、追加したモデルも直下に保存されます。オフにすると Models を作成します。
@@ -102,7 +104,11 @@ MCP は標準入出力で動きます。`--api` は同じ処理を 1 件実行�
 | MCP | --api | 用途 |
 | --- | --- | --- |
 | prism_status | status | デスクトップの接続状態、作業 ID、準備完了を確認 |
-| prism_get_review_criteria | getReviewCriteria | 画面を起動せずに AI 検査の手順・採点基準・報告項目を取得。引数なし |
+| prism_get_review_criteria | getReviewCriteria | 判定担当向け。全身と6工程の手順・合格基準・点数の目安を取得 |
+| prism_review_brief | reviewBrief | stage・character・role（reviewer または judge）で依頼文と報告書のひな形を取得 |
+| prism_list_review_characters | listReviewCharacters | 作業内のキャラクター別の追加項目を取得 |
+| prism_set_review_character | setReviewCharacter | character と criteria（1〜24件）で追加項目を登録・全件置換。画面を使う |
+| prism_judge_review | judgeReview | 指定した stage・character と report を照合し、合否、理由、指摘件数を返す |
 | prism_list_models | listModels | ID と名前、形式、バイト数を一覧化。MCP は offset と limit で分割取得 |
 | prism_model_info | modelInfo | モデル ID から保存ファイルの基本情報を取得 |
 | prism_propose_library | proposeLibrary | ライブラリの整理案と指示文を作成。ファイルは変更しない |
@@ -123,7 +129,7 @@ MCP は標準入出力で動きます。`--api` は同じ処理を 1 件実行�
 | prism_select_parts | selectParts | slot、ids、mode、任意で triangle。highlight、solo、hide、ghost、reset |
 | prism_get_layout | getLayout | 配置・モデル・視点・選択・表示状態を取得 |
 | prism_set_layout | setLayout | mode、open、order、bottom、height、linked を変更。枠は a〜f と reference |
-| prism_set_display | setDisplay | slot と mode、view。モードは texture、clay、triangle、skeleton、normal、relief、quad、bundles、uv |
+| prism_set_display | setDisplay | slot と mode、view。モードは texture、clay、triangle、skeleton、normal、relief、quad、bundles、uv（平面）、uvChecker（立体のUV格子）。格子のみ uvChannel、checkerRepeat が使えます |
 | prism_capture_view | captureView | slot の画像を最大辺 64〜1600 px で取得。画面外のデスクトップは含まない |
 | prism_get_memory | getMemory | 表示用メモリの概算、共有量と描画領域を取得 |
 | prism_compare_changes | compareChanges | A→B 変位。thresholdMm、show、reset を指定 |

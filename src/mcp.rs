@@ -19,7 +19,7 @@ fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
 
-fn tools() -> Vec<Tool> {
+fn tools(reviewer: bool) -> Vec<Tool> {
     let mut tools = Vec::new();
     let mut add =
         |name: &str, method: &'static str, description: &str, schema: Value, read: bool| {
@@ -95,13 +95,29 @@ fn tools() -> Vec<Tool> {
         &["steps"],
     );
 
+    let stage = json!({"type":"string","enum":["character","base","shape","texture","optimize","rig","vrm"],"description":"全身（既定）・素体・造形・テクスチャ・軽量化・リグ・VRM"});
+    let character = json!({"type":"string","maxLength":48,"description":"作業内の登録名。省略時は共通項目だけを使用"});
+    let roles = if reviewer {
+        json!(["reviewer"])
+    } else {
+        json!(["reviewer", "judge"])
+    };
+    add("prism_review_brief","reviewBrief","審査依頼と報告用JSONひな形を取得。採点担当には reviewer（既定）を使い、根拠と点数を記入してください。",
+        object(json!({"stage":stage,"character":character,"role":{"type":"string","enum":roles}}),&[]),true);
     add(
-        "prism_get_review_criteria",
-        "getReviewCriteria",
-        "AI による独立審査の検査項目、5視点と全身11項目の採点基準、合格条件と報告項目を取得します。検査や採点の実行は行いません。",
+        "prism_list_review_characters",
+        "listReviewCharacters",
+        "選択中の作業で使用できるキャラクター名と追加検査項目を確認します。",
         empty.clone(),
         true,
     );
+    if !reviewer {
+        add("prism_get_review_criteria","getReviewCriteria","判定担当向け。全身と6工程の採点基準・合格条件を取得。審査担当には prism_review_brief を使用します。", empty.clone(), true);
+        add("prism_judge_review","judgeReview","判定担当専用。依頼時の工程・キャラクターと、別の審査担当が記入した報告書を照合して合否・理由を返します。検査実行や採用は行いません。",
+            object(json!({"stage":stage,"character":character,"report":{"type":"object","description":"prism_review_brief の template に書き込んだ報告書"}}),&["report"]),true);
+        add("prism_set_review_character","setReviewCharacter","作業内のキャラクター別追加項目を登録または全件置換。既存分を残す場合は一覧を確認して併記してください。",
+            object(json!({"character":{"type":"string","minLength":1,"maxLength":48},"criteria":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"string","minLength":1,"maxLength":80}}}),&["character","criteria"]),false);
+    }
     add(
         "prism_status",
         "status",
@@ -243,7 +259,8 @@ fn tools() -> Vec<Tool> {
             "open":{"type":"array","maxItems":7,"items":any_panel},"order":{"type":"array","maxItems":7,"items":any_panel},
             "bottom":any_panel,"height":{"type":"integer","minimum":30,"maximum":70},"linked":{"type":"boolean"}}),&[]),false);
     add("prism_set_display","setDisplay","表示モードと方向を変更。表示対象は A〜F。カメラ連動時は開いている全モデルが同じ方向を向きます。",
-        object(json!({"slot":pane,"mode":{"type":"string","enum":["texture","clay","triangle","skeleton","normal","relief","quad","bundles","uv"]},"view":direction}),&["slot"]),false);
+        object(json!({"slot":pane,"mode":{"type":"string","enum":["texture","clay","triangle","skeleton","normal","relief","quad","bundles","uv","uvChecker"]},"view":direction,
+            "uvChannel":{"type":"string","enum":["uv","uv1","uv2","uv3"]},"checkerRepeat":{"type":"integer","enum":[1,2,4,8]}}),&["slot"]),false);
     add(
         "prism_capture_view",
         "captureView",
@@ -264,6 +281,14 @@ fn tools() -> Vec<Tool> {
             "source":{"type":"string","minLength":1,"maxLength":1024},"id":model,"slot":pane,"reviewId":note_id,
             "selection":{"type":"object","description":"prism_get_selected_parts が返したオブジェクト、または検証用の元番号指定"},
             "out":{"type":"string","minLength":1,"maxLength":1024}}),&["engine","operation","source","id"]),false);
+    if reviewer {
+        tools.retain(|t| {
+            !matches!(
+                t.method,
+                "bridge" | "getAnnotations" | "getSelectedEdges" | "getLiveEdges"
+            )
+        });
+    }
     tools
 }
 
@@ -552,13 +577,14 @@ fn send(writer: &mut impl Write, mut reply: Value) -> io::Result<()> {
 }
 
 fn serve(
+    reviewer: bool,
     mut reader: impl BufRead,
     mut writer: impl Write,
     call: &mut impl FnMut(&str, Value) -> Result<Value>,
 ) -> io::Result<()> {
     let mut session = Session {
         phase: Phase::New,
-        tools: tools(),
+        tools: tools(reviewer),
     };
     let mut line = Vec::new();
     loop {
@@ -602,8 +628,8 @@ fn serve(
     }
 }
 
-pub fn run(mut call: impl FnMut(&str, Value) -> Result<Value>) -> Result<()> {
-    match serve(io::stdin().lock(), io::stdout().lock(), &mut call) {
+pub fn run(reviewer: bool, mut call: impl FnMut(&str, Value) -> Result<Value>) -> Result<()> {
+    match serve(reviewer, io::stdin().lock(), io::stdout().lock(), &mut call) {
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         other => other.map_err(Into::into),
     }
@@ -623,7 +649,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\r\n");
         let mut output = Vec::new();
-        serve(input.as_bytes(), &mut output, &mut call).unwrap();
+        serve(false, input.as_bytes(), &mut output, &mut call).unwrap();
         String::from_utf8(output)
             .unwrap()
             .lines()
@@ -643,6 +669,24 @@ mod tests {
 
     fn request(id: i32, name: &str, args: Value) -> Value {
         json!({"jsonrpc":"2.0","method":"tools/call","id":id,"params":{"name":name,"arguments":args}})
+    }
+
+    #[test]
+    fn grading_isolated_reviewer_cannot_discover_or_call_judgment() {
+        let tools = tools(true);
+        let brief = tools.iter().find(|t| t.method == "reviewBrief").unwrap();
+        assert!(execute(brief, json!({"role":"judge"}), &mut |_, _| unreachable!()).is_err());
+        for method in [
+            "getReviewCriteria",
+            "judgeReview",
+            "setReviewCharacter",
+            "bridge",
+            "getAnnotations",
+            "getSelectedEdges",
+        ] {
+            assert!(!tools.iter().any(|t| t.method == method));
+        }
+        assert!(tools.iter().any(|t| t.method == "inspect"));
     }
 
     #[test]
@@ -668,7 +712,7 @@ mod tests {
         assert_eq!(replies[2]["error"]["code"], -32002);
         assert_eq!(replies[3]["id"], "tools");
         let tools = replies[3]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 28);
+        assert_eq!(tools.len(), 32);
         assert!(tools
             .iter()
             .all(|t| t["inputSchema"]["additionalProperties"] == false
@@ -773,7 +817,13 @@ mod tests {
             "x".repeat(INPUT + 1000)
         );
         let mut output = Vec::new();
-        serve(input.as_bytes(), &mut output, &mut |_, _| unreachable!()).unwrap();
+        serve(
+            false,
+            input.as_bytes(),
+            &mut output,
+            &mut |_, _| unreachable!(),
+        )
+        .unwrap();
         let replies: Vec<Value> = String::from_utf8(output)
             .unwrap()
             .lines()

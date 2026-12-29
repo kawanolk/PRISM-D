@@ -13,6 +13,8 @@ const ASSETS: &[&str] = &[
     "app.js",
     "desktop.js",
     "rubric.json",
+    "review-api.js",
+    "uv-checker.js",
     "rubric.js",
     "rubric.css",
     "project.js",

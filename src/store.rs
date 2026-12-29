@@ -10,6 +10,8 @@ use unicode_normalization::UnicodeNormalization;
 
 #[path = "context_api.rs"]
 mod context_api;
+#[path = "grading.rs"]
+mod grading;
 #[path = "model_info.rs"]
 mod model_info;
 #[path = "tags.rs"]
@@ -107,6 +109,9 @@ impl Store {
     }
 
     pub fn request(&self, op: &str, key: &str, input: Value) -> Result<Value> {
+        if op == "grading" {
+            return answer(self.grading(key, &input));
+        }
         if !matches!(op, "library" | "ping")
             && !(op == "workspace" && matches!(input["action"].as_str(), Some("list" | "info")))
         {
@@ -140,6 +145,7 @@ impl Store {
                 let dir =
                     entry(&directory(&self.base.join("Projects"))?, name).context("not found")?;
                 let workspace = Workspace::read(&dir, false).context("not found")?;
+                self.ensure_listed(&workspace.id)?;
                 (workspace, rest)
             }
             ["Work", key, rest @ ..] if is_id(key) => {
@@ -193,7 +199,11 @@ impl Store {
 
     fn workspace(&self, key: &str, input: &Value) -> Result<Value> {
         match input["action"].as_str().unwrap_or("") {
-            "list" => self.list_workspaces(),
+            "list" => self.list_workspaces(input["manage"] == true),
+            "forget" | "restore" => self.set_listed(
+                input["id"].as_str().unwrap_or_default(),
+                input["action"] == "restore",
+            ),
             "viewState" => {
                 let path = self.resolve(key)?.join("cache/ViewerState.json");
                 if !regular(&path) || fs::metadata(&path)?.len() > 60 * 1024 {

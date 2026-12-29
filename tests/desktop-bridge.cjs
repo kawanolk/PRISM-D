@@ -30,6 +30,8 @@ test('registration examples use the actual executable and escape PowerShell argu
   assert.match(connectionText(config, 'codex'), /It''s here/)
   assert.match(connectionText(config, 'claude'), /^claude mcp add --transport stdio --scope user prism-d -- /)
   const target = JSON.parse(connectionText(config, 'json', 'project-1')).mcpServers['prism-d']
+  const isolated = JSON.parse(connectionText({...config, blender:'unused'},'json','project-1',true)).mcpServers['prism-d-reviewer']
+  assert.deepEqual(isolated.args, ['--mcp','--data-dir',config.directory,'--project','project-1','--reviewer'])
   assert.deepEqual(target, {command: config.command, args: ['--mcp','--data-dir',config.directory,'--project','project-1']})
 })
 

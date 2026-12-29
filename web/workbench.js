@@ -2,7 +2,7 @@ import {paintStage} from './review.js'
 import {memoryInfo} from './resources.js'
 import {views} from './viewpoints.js'
 
-const modeKeys=['texture','clay','triangle','skeleton','normal','relief','quad','bundles','uv']
+const modeKeys=['texture','clay','triangle','skeleton','normal','relief','quad','bundles','uv','uvChecker']
 const letters='ABCDEF'
 function key(value){
  if(value==='reference'||value==='設定画')return '設定画'
@@ -188,8 +188,10 @@ export function workbench({models,reference,ensure,items,project,pref,api,toast,
    const p=target(input),i=modeKeys.indexOf(input.mode),v=views.findIndex(d=>d.key===input.view)
    if(input.mode&&(i<0||p.buttons[i].disabled||p.buttons[i].hidden||i===3&&!p.bones))throw Error('指定した表示モードを利用できません。')
    if(input.view&&v<0)throw Error('この方向には対応していません。')
+   if(i!==9&&(input.uvChannel!==undefined||input.checkerRepeat!==undefined))throw Error('UV 格子の設定は mode に uvChecker を指定してください。')
+   const options=i===9?p.display.checkerOptions(input):undefined
    pick(p.i)
-   if(i>=0)p.mode(i)
+   if(i>=0)p.mode(i,options)
    if(v>=0)angle(v)
    await save()
    return snapshot().panels[p.i]

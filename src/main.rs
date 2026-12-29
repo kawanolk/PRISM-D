@@ -51,6 +51,7 @@ const HELP: &str = "PRISM-D ローカルビューア
   --browser           Windows でも既定のブラウザで開く
   --no-open           画面を開かずローカルサーバーだけ起動
   --mcp               MCP を標準入出力で起動（Windows は検査時に自動接続）
+  --reviewer          審査役用の MCP。判定・基準設定・制作データ変更は非公開
   --api METHOD        AI 用の操作を 1 件実行し JSON を標準出力に返す
   --json JSON         --api の引数（既定は {}）
   --blender-exe PATH  Blender の実行ファイル（既定 BLENDER_EXE）
@@ -67,6 +68,7 @@ struct Options {
     open: bool,
     browser: bool,
     mcp: bool,
+    reviewer: bool,
     api: Option<String>,
     input: Option<String>,
     project: Option<String>,
@@ -104,12 +106,12 @@ fn run() -> Result<()> {
     if opts.mcp || opts.api.is_some() {
         #[cfg(windows)]
         if opts.mcp {
-            return ai::run_mcp(&dir, opts.project.as_deref());
+            return ai::run_mcp(&dir, opts.project.as_deref(), opts.reviewer);
         }
         let call = |method: &str, input| ai::call(&dir, opts.project.as_deref(), method, input);
         #[cfg(not(windows))]
         if opts.mcp {
-            return mcp::run(call);
+            return mcp::run(opts.reviewer, call);
         }
         let input = opts.input.as_deref().unwrap_or("{}");
         if input.len() > ai::MAX_INPUT {
@@ -195,6 +197,7 @@ fn parse() -> Result<Option<Options>> {
         open: true,
         browser: false,
         mcp: false,
+        reviewer: false,
         api: None,
         input: None,
         project: None,
@@ -231,12 +234,16 @@ fn parse() -> Result<Option<Options>> {
             "--blender-exe" => opts.engines[0] = Some(PathBuf::from(value(&mut args, name)?)),
             "--angelo-exe" => opts.engines[1] = Some(PathBuf::from(value(&mut args, name)?)),
             "--mcp" => opts.mcp = true,
+            "--reviewer" => opts.reviewer = true,
             "--api" => opts.api = Some(string_arg(&mut args, name)?),
             "--json" => opts.input = Some(string_arg(&mut args, name)?),
             "--project" => opts.project = Some(string_arg(&mut args, name)?),
             _ if name.starts_with("-psn_") => {}
             _ => bail!("不明な引数です: {name}（--help を参照）"),
         }
+    }
+    if opts.reviewer && !opts.mcp {
+        bail!("--reviewer は --mcp と併用してください。");
     }
     if opts.mcp && opts.api.is_some()
         || opts.input.is_some() && opts.api.is_none()

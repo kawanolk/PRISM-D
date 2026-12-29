@@ -97,12 +97,15 @@ export async function importFile(file,model='',view='front'){
  return result.name
 }
 
-async function switchTo(id){
- switching=true
- await window.__prismFlush?.()
+function loadProject(id){
  localStorage.setItem(current,id)
  sessionStorage.setItem(current,id)
  location.reload()
+}
+async function switchTo(id){
+ switching=true
+ await window.__prismFlush?.()
+ loadProject(id)
 }
 
 // The lightweight preview is a property of the page address. Every model on a
@@ -127,6 +130,8 @@ function suggestedName(){
 export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
  const fresh=$('#freshDialog'),field=$('#projectName'),create=$('#freshConfirm')
  const dialog=$('#folderDialog'),list=$('#projectList'),error=$('#folderError')
+ const forget=$('#forgetDialog'),confirm=$('#forgetConfirm'),cancel=$('#forgetCancel')
+ const removed=$('#removedProjectList'),restoreFolders=$('#restoreFolders')
  const name=$('#currentProject'),path=$('#folderPath'),status=$('#freshError')
  let unavailable=false,parent=null,selected=null
  const attach=$('#attachDialog'),direct=$('#directModels')
@@ -224,6 +229,63 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
   $('#switchWork').title=info.path+'　作業フォルダを切り替え'
   document.title=info.name+' · PRISM-D'
  }
+ // External folders require a fresh native picker grant after removal.
+ // Internal projects can be shown again by ID even in the browser.
+ function askToForget(row){
+  if(!allowed())return
+  const active=row.id===project
+  const hint=row.external?'再登録するにはデスクトップ版で「任意のフォルダを指定」から同じ場所を選んでください。':
+   '「一覧から外した作業を戻す」から再表示できます。'
+  $('#forgetPath').textContent=row.path
+  $('#forgetHint').textContent=(active?'標準ライブラリに切り替えます。':'')+hint
+  $('#forgetError').textContent=''
+  confirm.onclick=async()=>{
+   if(!allowed()||confirm.disabled)return
+   cancel.disabled=confirm.disabled=true
+   try{
+    // Flush while the workspace ID is still valid. Never redirect a late
+    // save for the removed project into the default library.
+    if(active){
+     switching=true
+     await window.__prismFlush?.()
+    }
+    const result=await api('workspace',{action:'forget',id:row.id})
+    if(result!==true)throw Error(result?.error||'一覧から外せませんでした。')
+    if(active){loadProject('');return}
+    forget.close()
+    await showFolders()
+    toast('「'+row.name+'」を一覧から外しました')
+   }catch(e){
+    if(active)switching=false
+    $('#forgetError').textContent=e.message==='workspace'?'一覧から外せませんでした。保存先を確認してください。':e.message
+   }finally{cancel.disabled=confirm.disabled=false}
+  }
+  forget.showModal()
+ }
+ cancel.onclick=()=>forget.close()
+ forget.oncancel=e=>{if(confirm.disabled)e.preventDefault()}
+ function addRestore(row,entry,label){
+  const button=document.createElement('button')
+  button.className='restoreWork'
+  button.textContent='一覧に戻す'
+  button.setAttribute('aria-label',row.name+' を一覧に戻す')
+  button.onclick=async()=>{
+   if(!allowed())return
+   button.disabled=true
+   try{
+    const result=await api('workspace',{action:'restore',id:row.id})
+    if(result!==true)throw Error(result?.error||'一覧に戻せませんでした。')
+    if(!dialog.open)return
+    await showFolders()
+    list.querySelector('.projectRow[data-work-id="'+row.id+'"] button')?.focus()
+    toast('「'+row.name+'」を一覧に戻しました')
+   }catch(e){error.textContent=e.message==='workspace'?'一覧に戻せませんでした。保存先を確認してください。':e.message}
+   finally{button.disabled=false}
+  }
+  entry.append(label,button)
+  removed.append(entry)
+  restoreFolders.hidden=false
+ }
  async function showFolders(message=''){
   if(!unavailable&&!allowed())return
   error.textContent=message
@@ -231,16 +293,22 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
   $('#folderTemporary').hidden=!hasTemporaryFiles()
   $('#closeFolder').hidden=unavailable
   list.textContent='読み込み中…'
-  dialog.showModal()
+  removed.replaceChildren()
+  restoreFolders.hidden=true
+  if(!dialog.open){restoreFolders.open=false;dialog.showModal()}
   try{
-   const rows=await api('workspace',{action:'list'})
+   const rows=await api('workspace',{action:'list',manage:true})
    if(!Array.isArray(rows))throw Error()
    list.replaceChildren()
    if(!basePath)basePath=rows.find(row=>row.id==='')?.path||''
    for(const row of rows){
+    const entry=document.createElement('div')
+    entry.className='projectRow'
+    entry.dataset.workId=row.id
     const button=document.createElement('button')
     const label=document.createElement('span')
     label.textContent=row.name
+    if(row.removed){addRestore(row,entry,label);continue}
     button.title=row.path
     if(row.external){
      const detail=document.createElement('small')
@@ -248,14 +316,27 @@ export function setupProjects({$,toast,canSwitch,hasTemporaryFiles}){
      label.append(detail)
     }
     button.append(label)
-    if(row.id===project&&!unavailable){
+    if(row.unavailable){
+     button.disabled=true
+     button.append('未接続')
+    }else if(row.id===project&&!unavailable){
      button.setAttribute('aria-current','true')
      button.append('使用中')
      button.onclick=()=>dialog.close()
      describe(row)
      $('#folderLocation').hidden=false
     }else button.onclick=()=>switchTo(row.id)
-    list.append(button)
+    entry.append(button)
+    if(rust&&row.id){
+     const remove=document.createElement('button')
+     remove.className='forgetWork'
+     remove.textContent='一覧から外す'
+     remove.setAttribute('aria-label',row.name+' を一覧から外す')
+     remove.setAttribute('aria-haspopup','dialog')
+     remove.onclick=()=>askToForget(row)
+     entry.append(remove)
+    }
+    list.append(entry)
    }
   }catch{
    const base=document.createElement('button')

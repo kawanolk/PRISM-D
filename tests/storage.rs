@@ -400,6 +400,132 @@ fn picker_projects_survive_restart_without_exposing_a_path_based_http_operation(
 }
 
 #[test]
+fn forget_internal_is_reversible_and_preserves_the_entire_project() -> anyhow::Result<()> {
+    let (_temp, store, base) = setup();
+    let project = create(&store, "作業")?;
+    let other = create(&store, "別の作業")?;
+    let key = project["id"].as_str().unwrap();
+    let folder = base.join("Projects/作業");
+    import(&store, key, "face.glb", "", &glb("face"))?;
+    import(&store, key, "ref.png", "face.glb", &png_bytes())?;
+    let state = json!({"version":1,"panels":[{"slot":"a"}]});
+    store.request(
+        "workspace",
+        key,
+        json!({"action":"saveViewState","state":state}),
+    )?;
+    let mut before = Vec::new();
+    snapshot(&folder, &mut before);
+    let forget = json!({"action":"forget","id":key});
+    let restore = json!({"action":"restore","id":key});
+    assert_eq!(store.request("workspace", key, forget.clone())?, true);
+    let reopened = Store::new(base)?;
+    let list = reopened.request("workspace", ROOT, json!({"action":"list"}))?;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[0]["id"], ROOT);
+    assert_eq!(list[1], other);
+    let manage = reopened.request("workspace", ROOT, json!({"action":"list","manage":true}))?;
+    assert_eq!(manage[2]["id"], key);
+    assert_eq!(manage[2]["removed"], true);
+    assert!(reopened
+        .asset(&["Projects", "作業", "Models", "face.glb"])
+        .is_err());
+    assert!(reopened.ai_models(key).is_err());
+    assert!(rejected(&import(
+        &reopened,
+        key,
+        "extra.glb",
+        "",
+        &glb("late")
+    )));
+    assert!(rejected(&reopened.request(
+        "workspace",
+        ROOT,
+        forget.clone()
+    )));
+    assert_eq!(reopened.request("workspace", ROOT, restore)?, true);
+    assert_eq!(
+        reopened.request("workspace", key, json!({"action":"viewState"}))?,
+        state
+    );
+    assert!(reopened
+        .asset(&["Projects", "作業", "Models", "face.glb"])
+        .is_ok());
+    assert_eq!(reopened.request("workspace", ROOT, forget)?, true);
+    assert_eq!(reopened.open_at(&folder, true)?, project);
+    assert_eq!(first_row(&reopened, key)["id"], "face.glb");
+    let mut after = Vec::new();
+    snapshot(&folder, &mut after);
+    assert_eq!(before, after);
+    Ok(())
+}
+
+#[test]
+fn forget_external_revokes_access_until_picked_again_even_if_offline() -> anyhow::Result<()> {
+    let (temp, store, base) = setup();
+    let folder = temp.path().join("作品");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("body.glb"), glb("geometry"))?;
+    let project = store.open_at(&folder, true)?;
+    let key = project["id"].as_str().unwrap();
+    let forget = json!({"action":"forget","id":key});
+    let mut before = Vec::new();
+    snapshot(&folder, &mut before);
+    assert_eq!(store.request("workspace", ROOT, forget.clone())?, true);
+    let reopened = Store::new(base.clone())?;
+    assert!(reopened
+        .asset(&["Work", key, "Models", "body.glb"])
+        .is_err());
+    assert!(reopened.ai_models(key).is_err());
+    assert!(rejected(&reopened.request(
+        "workspace",
+        ROOT,
+        json!({"action":"restore","id":key})
+    )));
+    assert!(!fs::read_to_string(base.join("ExternalProjects.json"))?.contains(key));
+    assert_eq!(reopened.open_at(&folder, false)?, project);
+    let offline = temp.path().join("offline");
+    fs::rename(&folder, &offline)?;
+    let manage = reopened.request("workspace", ROOT, json!({"action":"list","manage":true}))?;
+    assert_eq!(manage[1]["unavailable"], true);
+    assert_eq!(manage[1]["id"], key);
+    assert_eq!(reopened.request("workspace", ROOT, forget)?, true);
+    fs::rename(&offline, &folder)?;
+    assert!(reopened.ai_models(key).is_err());
+    assert_eq!(reopened.open_at(&folder, false)?, project);
+    let mut after = Vec::new();
+    snapshot(&folder, &mut after);
+    assert_eq!(before, after);
+    Ok(())
+}
+
+#[test]
+fn forget_rejects_root_readonly_duplicates_and_unknown_ids() -> anyhow::Result<()> {
+    let (_temp, store, base) = setup();
+    let project = create(&store, "Test")?;
+    let key = project["id"].as_str().unwrap();
+    let forget = json!({"action":"forget","id":key});
+    let readonly = Store::ai_readonly(&base)?;
+    assert!(readonly.request("workspace", ROOT, forget.clone()).is_err());
+    for id in [ROOT, "../other", "00000000000000000000000000000000"] {
+        assert!(rejected(&store.request(
+            "workspace",
+            key,
+            json!({"action":"forget","id":id})
+        )));
+    }
+    assert!(rejected(&store.request(
+        "workspace",
+        key,
+        json!({"action":"forget"})
+    )));
+    copy_dir(&base.join("Projects/Test"), &base.join("Projects/Copy"));
+    assert!(rejected(&store.request("workspace", ROOT, forget)));
+    assert!(!base.join("RemovedProjects.json").exists());
+    Ok(())
+}
+
+#[test]
 fn direct_models_links_adoption_review_and_inspection_share_one_virtual_root() -> anyhow::Result<()>
 {
     let (temp, store, base) = setup();
