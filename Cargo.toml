@@ -19,7 +19,7 @@ serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"] }
-tiny_http = "0.12"
+tiny_http = "0.12.2"
 unicode-normalization = "0.1"
 urlencoding = "2"
 uuid = { version = "1", features = ["v4"] }
