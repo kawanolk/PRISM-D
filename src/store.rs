@@ -10,7 +10,7 @@ use unicode_normalization::UnicodeNormalization;
 
 const FOLDERS: [&str; 4] = ["Models", "References", "ReviewNotes", "cache"];
 const IMAGES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
-const MODELS: [&str; 2] = ["fbx", "glb"];
+const MODELS: [&str; 3] = ["fbx", "glb", "vrm"];
 const LEGACY: [&str; 2] = ["glb", "fbx"];
 const ROOT_NAME: &str = "標準ライブラリ";
 const FORMAT: &str = "astra-project-1";
@@ -609,7 +609,8 @@ impl Staged {
             .take(128)
             .read_to_end(&mut head)?;
         let stored = fs::metadata(&self.tmp)?.len();
-        if !check_format(&self.kind, &head) || (self.kind == "glb" && !glb_ok(&head, stored)) {
+        let container = ["glb", "vrm"].contains(&self.kind.as_str());
+        if !check_format(&self.kind, &head) || (container && !glb_ok(&head, stored)) {
             return Err(refuse("拡張子とファイルの内容を確認してください。"));
         }
         Ok(())
@@ -962,7 +963,7 @@ fn annotate(folder: &Path, items: &mut Vec<Value>) -> Result<()> {
 
 fn check_format(kind: &str, h: &[u8]) -> bool {
     match kind {
-        "glb" => h.starts_with(b"glTF"),
+        "glb" | "vrm" => h.starts_with(b"glTF"),
         "fbx" => {
             let start = h
                 .iter()

@@ -140,6 +140,18 @@ fn unicode_project_names_are_normalized() {
 }
 
 #[test]
+fn vrm_files_are_models() {
+    let (_t, s, base) = setup();
+    let made = create(&s, "Avatar").unwrap();
+    let id = made["id"].as_str().unwrap().to_owned();
+    assert!(!rejected(&import(&s, &id, "m.vrm", "", &glb("aaaa"))));
+    assert!(rejected(&import(&s, &id, "broken.vrm", "", b"not a model")));
+    let models = names(&base.join("Projects").join("Avatar").join("Models"));
+    assert_eq!(models, ["m.vrm"]);
+    assert!(s.asset(&["Projects", "Avatar", "Models", "m.vrm"]).is_ok());
+}
+
+#[test]
 fn decomposed_model_names_are_canonical() {
     let (_t, s, base) = setup();
     let made = create(&s, "Named").unwrap();

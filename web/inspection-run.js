@@ -1,13 +1,16 @@
 // 検査セットの1手順を実行する。画面操作やレポート全体の管理は行わない。
 import { parts, view, shoot, shootAsync, geometry, projectHeat } from './inspection-render.js'
+import { runRules, runSprings, runClipping } from './inspection-vrm.js'
 
 const KINDS = {
   compare: '比較', three: '三者比較', layers: '材質別表示', measure: '寸法測定',
   silhouette: '輪郭比較', occlusion: '遮蔽', collision: '交差', surface: '表面距離',
-  mesh: 'メッシュ', vertices: '頂点と対称性', lines: '線の途切れ'
+  mesh: 'メッシュ', vertices: '頂点と対称性', lines: '線の途切れ',
+  vrmRules: 'VRMの決まり', vrmSprings: 'VRMの揺れの安定', vrmClip: 'VRMの突き抜け'
 }
+const VRM_KINDS = ['vrmRules', 'vrmSprings', 'vrmClip']
 const MODES = {
-  color: '通常表示', clay: '無地', wire: 'ワイヤー', albedo: '塗りのみ', grid: 'UV格子', mask: 'マスク'
+  color: '通常表示', clay: '無地', wire: 'ワイヤー', albedo: '塗りのみ', grid: 'UV格子', mask: 'マスク', normal: '法線マップ', relief: '凹凸だけ'
 }
 const CHOICES = {
   mode: Object.keys(MODES),
@@ -55,10 +58,11 @@ const FIELDS = {
 const HANDLERS = {
   compare: runCompare, three: runThree, layers: runLayers, measure: runMeasure,
   silhouette: runSilhouette, occlusion: runOcclusion, collision: runCollision, surface: runSurface,
-  mesh: runMesh, vertices: runVertices, lines: runLines
+  mesh: runMesh, vertices: runVertices, lines: runLines,
+  vrmRules: runRules, vrmSprings: runSprings, vrmClip: runClipping
 }
 
-export async function runStep(panels, step, signal, helpers) {
+export async function runStep(panels, step, signal, helpers, progress = () => {}) {
   signal?.throwIfAborted()
   const [a, panelB] = panels
   ensureReady(a, 'A')
@@ -84,8 +88,13 @@ export async function runStep(panels, step, signal, helpers) {
     ctx.reference = await loadReference(step.reference, size)
     resolved.referenceSha256 = ctx.reference.digest
   }
-  addRow(ctx, '対象パーツ', ctx.target.length, '点')
-  addRow(ctx, '縮尺', Number(ctx.mmPerPixel.toFixed(4)), 'mm/px')
+  if (VRM_KINDS.includes(step.kind)) {
+    ctx.progress = progress
+    ctx.addRow = (label, value, unit = '') => addRow(ctx, label, value, unit)
+  } else {
+    addRow(ctx, '対象パーツ', ctx.target.length, '点')
+    addRow(ctx, '縮尺', Number(ctx.mmPerPixel.toFixed(4)), 'mm/px')
+  }
   try {
     await HANDLERS[step.kind](ctx)
     await ctx.encoder?.finish()
@@ -291,8 +300,47 @@ async function runThree(ctx) {
 
 async function runLayers(ctx) {
   for (const mode of ctx.step.modes) addImage(ctx, `A ${MODES[mode]}`, await captureA(ctx, mode))
+  if (ctx.step.modes.some(mode => mode === 'normal' || mode === 'relief')) await addNormalMaps(ctx)
   ctx.data.parts = ctx.target.map(part => ({ id: part.id, name: part.name, materials: materialNames(part) }))
   for (const part of ctx.data.parts) addRow(ctx, `${part.name}：材質`, part.materials.join('、') || '名称なし')
+}
+
+// 法線マップの有無と、凹凸が実際に見た目へ出ているかを数で残す。
+async function addNormalMaps(ctx) {
+  const materials = new Map()
+  for (const { mesh } of ctx.target) {
+    for (const item of [mesh.userData.original ?? mesh.material].flat()) if (item && !item.isOutline) materials.set(item.uuid, item)
+  }
+  const rows = [...materials.values()].map(({ name, normalMap: map, normalScale: scale }) => {
+    const image = map?.source?.data
+    return {
+      material: name || '名称なし', image: map ? map.name || '名称なし' : null,
+      width: image?.width ?? null, height: image?.height ?? null,
+      strength: map && scale ? Number(Math.abs(scale.x).toFixed(3)) : null
+    }
+  })
+  const missing = rows.filter(row => row.image === null)
+  addRow(ctx, '法線マップのある材質', `${rows.length - missing.length} / ${rows.length}`)
+  if (missing.length) ctx.warnings.push(`法線マップが無い材質（ピンクで表示）：${missing.map(row => row.material).join('、')}`)
+  ctx.data.normalMaps = rows
+  if (missing.length === rows.length) return
+  const inside = pixelsOf(await captureA(ctx, 'mask')).data
+  const compare = async (mode, label) => {
+    const on = pixelsOf(await captureA(ctx, mode)).data
+    const off = pixelsOf(await captureA(ctx, mode, ctx.target, { flatNormals: true })).data
+    let [area, changed, sum] = [0, 0, 0]
+    for (let i = 0; i < on.length; i += 4) {
+      if (inside[i] > 127) continue
+      area++
+      const gap = Math.max(...[0, 1, 2].map(c => Math.abs(on[i + c] - off[i + c])))
+      sum += gap
+      if (gap > 2) changed++
+    }
+    addRow(ctx, `${label}：法線マップで変わった画素`, area ? Number((100 * changed / area).toFixed(1)) : null, '%')
+    addRow(ctx, `${label}：明るさの差の平均`, area ? Number((sum / area).toFixed(2)) : null, '/255')
+  }
+  await compare('relief', '凹凸だけ')
+  await compare('color', '通常表示')
 }
 
 async function runMeasure(ctx) {
@@ -687,18 +735,18 @@ function jsonSafe(value) {
 
 // ---- 画像 ----
 
-function captureA(ctx, mode = ctx.step.mode, list = ctx.target) {
-  return capture(ctx, ctx.a, ctx.viewA, mode, list)
+function captureA(ctx, mode = ctx.step.mode, list = ctx.target, extra = {}) {
+  return capture(ctx, ctx.a, ctx.viewA, mode, list, extra)
 }
 
 function captureB(ctx, mode = ctx.step.mode, list = ctx.targetB) {
   return capture(ctx, ctx.b, ctx.viewB, mode, list)
 }
 
-async function capture(ctx, panel, camera, mode, list) {
+async function capture(ctx, panel, camera, mode, list, extra = {}) {
   ctx.signal?.throwIfAborted()
   const { size } = ctx
-  const options = { ...camera, ids: idsOf(list), mode, light: ctx.step.light, size }
+  const options = { ...camera, ids: idsOf(list), mode, light: ctx.step.light, size, ...extra }
   const record = (name, value) => ctx.helpers.record?.(name, value)
   const start = performance.now()
   const source = ctx.helpers.fast === true

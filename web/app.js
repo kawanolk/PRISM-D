@@ -4,7 +4,7 @@ import {organizer} from './groups.js'
 import {setupReview} from './review.js'
 import {setupVision} from './vision.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
-import {hasToon,toonLights} from './mtoon.js'
+import {hasToon,toonLights,normalView,hasNormalMap} from './mtoon.js'
 import {modelParser} from './loaders.js'
 import {ownedImages,PREVIEW_SIDE,materialTextures,reuseGeometry,reuseTextures} from './textures.js'
 import {exactBounds} from './bounds.js'
@@ -239,7 +239,7 @@ function list(){
    if(persistent&&!all.length&&!p.i){
     const intro=document.createElement('div')
     intro.className='emptyWork'
-    intro.innerHTML=icon('box')+'<b>最初のモデルを追加</b><small>GLB・FBX をここにドロップするか、<br>ファイルを選んで Models にコピーします。</small><button class="workPrimary">'+icon('folder-open')+'ファイルを選ぶ</button>'
+    intro.innerHTML=icon('box')+'<b>最初のモデルを追加</b><small>GLB・FBX・VRM をここにドロップするか、<br>ファイルを選んで Models にコピーします。</small><button class="workPrimary">'+icon('folder-open')+'ファイルを選ぶ</button>'
     intro.querySelector('button').onclick=()=>$('#open').click()
     p.msg.replaceChildren(intro)
    }
@@ -290,7 +290,7 @@ function list(){
  $('#list').append(row)
  }
  if(persistent&&!all.length)$('#list').innerHTML='<div class="empty">この作業にはまだモデルがありません。</div>'
- else if(!rows.length)$('#list').innerHTML='<div class="empty">'+(hidden&&!scope.length?'非表示にした項目はありません。':filter==='local'&&!scope.length?'Models フォルダに GLB・FBX を保存すると、ここに表示されます。':filter==='adopted'&&!scope.length?'採用したモデルはまだありません。一覧で「採用」を押すと、ここに表示されます。':'該当するモデルがありません')+'</div>'
+ else if(!rows.length)$('#list').innerHTML='<div class="empty">'+(hidden&&!scope.length?'非表示にした項目はありません。':filter==='local'&&!scope.length?'Models フォルダに GLB・FBX・VRM を保存すると、ここに表示されます。':filter==='adopted'&&!scope.length?'採用したモデルはまだありません。一覧で「採用」を押すと、ここに表示されます。':'該当するモデルがありません')+'</div>'
  icons()
 }
 function pick(i){if(!repairing)i=0;active=i;panels.forEach((p,j)=>p.el.classList.toggle('active',i==j));if(spin)requestRender()}
@@ -301,7 +301,7 @@ function mirror(p){
  b.cam.position.copy(p.cam.position);b.cam.up.copy(p.cam.up);b.orbit.target.copy(p.orbit.target);b.cam.zoom=p.cam.zoom;b.cam.updateProjectionMatrix();b.orbit.update()
  copying=false
 }
-const modes=[['palette','質感'],['box','形状'],['waypoints','ワイヤー'],['bone','骨格']]
+const modes=[['palette','質感'],['box','形状'],['waypoints','ワイヤー'],['bone','骨格'],['image','法線'],['sun','凹凸']]
 // Frees a model that is no longer shown. `images` holds the bitmaps that only
 // this load decoded, including those no material ended up using.
 function release(o,images){
@@ -371,15 +371,24 @@ class Panel{
  mode(j){
  if(!this.root)return
  if(j==3&&!this.bones){toast('このモデルにはボーンがありません');return}
+ if(j>3&&!this.normalMaps){toast('このモデルには法線マップがありません');return}
  this.current=j
  this.toonRig.visible=this.useMToon&&j===0
  this.normalLights.forEach(light=>light.visible=!this.toonRig.visible)
  this.buttons.forEach((b,k)=>b.classList.toggle('on',k==j))
  this.root.traverse(m=>{
-  if(m.isMesh)m.material=[m.userData.original,this.clay,this.wire,this.ghost][j]
+  if(m.isMesh)m.material=j>3?this.normalView(m.userData.original,j>4?'relief':'normal'):[m.userData.original,this.clay,this.wire,this.ghost][j]
  })
  if(this.helper)this.helper.visible=j==3
  this.dirty=true
+ }
+ normalView(source,kind){
+ if(Array.isArray(source))return source.map(mat=>this.normalView(mat,kind))
+ // Outline shells would cover the surface, so they are drawn as nothing.
+ const key=source.isOutline?'hidden':kind+source.uuid
+ this.normalViews??=new Map()
+ if(!this.normalViews.has(key))this.normalViews.set(key,key==='hidden'?new T.MeshBasicMaterial({visible:false}):normalView(source,kind))
+ return this.normalViews.get(key)
  }
  // Makes any running load stale and stops its network read.
  supersede(){
@@ -390,6 +399,9 @@ class Panel{
  if(this.root){this.scene.remove(this.root);release(this.root,this.images);this.root=this.images=null}
  if(this.tag)this.tag.hidden=true
  if(this.helper){this.scene.remove(this.helper);this.helper.dispose();this.helper=null}
+ this.vrm?.dispose();this.vrm=null
+ for(const mat of this.normalViews?.values()||[])mat.dispose()
+ this.normalViews=null
  this.stage.querySelector('img')?.remove()
  delete this.el.dataset.partialUpdate
  }
@@ -434,7 +446,7 @@ class Panel{
  // The loader modules are fetched while the file is being read.
  const [{bytes,digest},parse]=await Promise.all([read(),modelParser(a.ext,manager,images,lite)])
  if(token!=this.token)return
- const o=made=await parse(bytes)
+ const o=made=await parse(bytes),avatar=parse.avatar
  if(token!=this.token){release(o,images);return}
  // Only a live GLB refresh can carry over what is already on the GPU.
  const live=updating&&a.ext==='GLB'&&this.a?.ext==='GLB'&&!!this.root&&!!this.images
@@ -442,7 +454,7 @@ class Panel{
  if(token!=this.token){release(o,images);return}
  const group=new T.Group();group.add(o);if(a.ext=="FBX"&&a.type!="local")group.rotation.y=-Math.PI/2;group.updateMatrixWorld(true)
  let useMToon=false
- let faces=0,bones=0,textures=new Set()
+ let faces=0,bones=0,textures=new Set(),normals=new Set()
  o.traverse(m=>{
  if(m.isBone)bones++
  if(!m.isMesh)return
@@ -451,6 +463,7 @@ class Panel{
  m.userData.original=m.material
  for(let mat of [m.material].flat()){
   if(mat.map)textures.add(mat.map.source||mat.map)
+  if(hasNormalMap(mat))normals.add(mat.normalMap.source)
   if(hasToon(mat)){
    useMToon=true
    // The MToon outline uses the reverse side of the original surface.
@@ -478,16 +491,24 @@ class Panel{
  this.useMToon=useMToon;this.digest=digest;watchDigest(this,digest)
  this.root=group;this.images=images;shown=true
  this.scene.add(group);group.updateMatrixWorld(true)
+ if(avatar)this.vrm=avatar.control(this)
  if(this.tag){
   this.tag.textContent='軽量プレビュー｜'+(images.reduced?'画像 '+images.reduced+' 枚を長辺 '+PREVIEW_SIDE+' px に縮小':'縮小した画像はありません')
   this.tag.hidden=false
  }
- this.bones=bones
+ this.bones=bones;this.normalMaps=normals.size
+ this.buttons.forEach((b,k)=>{if(k>3)b.hidden=!normals.size})
  if(bones){this.helper=new T.SkeletonHelper(group);this.helper.material.depthTest=false;this.helper.renderOrder=10;this.scene.add(this.helper)}
  const size=a.size<1048576?['KB',(a.size/1024).toFixed(1)]:['MB',(a.size/1048576).toFixed(1)]
  this.stats.innerHTML=[['三角形',Math.round(faces).toLocaleString()],['カラー画像',textures.size],['ボーン',bones],size].map(([k,n])=>'<span><b>'+n+'</b>'+k+'</span>').join('')
+ if(avatar){
+  const summary=document.createElement('div')
+  summary.className='polygonSummary'
+  summary.textContent=this.vrm.rows.join('　｜　作者 ')
+  this.stats.append(summary)
+ }
  this.msg.textContent='';this.el.querySelector('.modes').hidden=false;this.r.domElement.hidden=false;this.size()
- this.mode(previousMode!=null&&(previousMode!==3||bones)?previousMode:textures.size?0:1)
+ this.mode(previousMode!=null&&(previousMode!==3||bones)&&(previousMode<4||normals.size)?previousMode:textures.size?0:1)
  const restored=this.missing;this.busy=this.missing=false;this.ready=a;if(!updating)list()
  if(updating){
   if(!repairing&&!solo&&!this.i&&panels[1].reference){
@@ -504,7 +525,7 @@ class Panel{
   if(token!==this.token)return
   this.busy=false
   if(updating)throw e
-  console.warn(e.message);preview('3D読込失敗 · 単体のGLBまたはFBXをお試しください')
+  console.warn(e.message);preview('3D読込失敗 · 単体のGLB・FBX・VRMをお試しください')
  }
  }
 }
@@ -739,8 +760,8 @@ async function addModels(selected){
  finally{transferring=false;open.disabled=false;open.lastChild.textContent='モデルを追加'}
 }
 function local(fs){
- let added=Array.from(fs).filter(f=>/\.(glb|fbx)$/i.test(f.name)).map(f=>({id:f.name+'-'+f.lastModified,file:f,name:f.name,type:'local',ext:f.name.split('.').pop().toUpperCase(),size:f.size,url:'local'}))
- if(!added.length)return toast('GLB または FBX を選んでください')
+ let added=Array.from(fs).filter(f=>/\.(glb|fbx|vrm)$/i.test(f.name)).map(f=>({id:f.name+'-'+f.lastModified,file:f,name:f.name,type:'local',ext:f.name.split('.').pop().toUpperCase(),size:f.size,url:'local'}))
+ if(!added.length)return toast('GLB・FBX・VRM を選んでください')
  if(persistent)return addModels(added.map(a=>a.file))
  files=[...added,...files.filter(f=>!added.some(a=>a.id===f.id))]
  if(repairing&&added.length>1){layout(false);pick(0);panels[1].load(added[1])}
@@ -755,7 +776,7 @@ window.ondragover=e=>e.preventDefault();window.ondrop=e=>{
 }
 if(persistent){
  $('#open').lastChild.textContent='モデルを追加'
- $('#open').title='選んだ GLB・FBX を作業フォルダの Models にコピーします'
+ $('#open').title='選んだ GLB・FBX・VRM を作業フォルダの Models にコピーします'
  $('#localModels').title='この作業の Models にあるファイルを更新順で表示'
 }
 onLibraryChange(()=>scheduleRefresh())
@@ -905,6 +926,11 @@ function render(now){
  const p=panels[active],turning=spin&&p.root&&!p.el.hidden&&!$('#reviewEditor').open
  if(turning)turn(p,now)
  else spinLast=null
+ for(const p of panels)if(p.vrm?.swaying&&!p.el.hidden&&!p.reference){
+  // The springs move every frame; they stand still during inspections.
+  p.vrm.tick(now)
+  requestRender()
+ }
  for(const p of panels)if(p.dirty&&!p.el.hidden&&p.root&&!p.reference){
   if(p.toonRig.visible)p.toonRig.quaternion.copy(p.cam.quaternion)
   p.r.render(p.scene,p.cam);p.dirty=false

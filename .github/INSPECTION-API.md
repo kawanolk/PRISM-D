@@ -77,7 +77,7 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 | `setCamera` | `{yaw, pitch, focus, span}` | 更新後のカメラ |
 | `runInspectionSet` | `{name, steps, reference?, fast?, clearCache?}` | 完了後の `Report` |
 | `submit` | `{name, steps, reference?, fast?, clearCache?}` | `{id}` |
-| `getResults` | `{id}` | `{id, state, done, total, error?, report?}` |
+| `getResults` | `{id}` | `{id, state, done, total, detail?, error?, report?}` |
 | `cancel` | `{id}` | 指定した検査を中止する |
 | `compare` | `Step` | `Report` |
 | `measureGap` | `Step` | `Report` |
@@ -87,6 +87,7 @@ PRISM-Dの一括検査を、画面、ブラウザーのJavaScript、コマンド
 
 - `slot` は `'a'` または `'b'` です。
 - `state` は `queued`、`running`、`completed`、`cancelled`、`failed` のいずれかです。
+- `detail` は、VRMの検査中に、いま試している条件を表します。
 - `format` は `html`、`json`、`zip`、`compact` のいずれかです。省略時は `html` です。
 - `fast: true` で高速検査を行います。省略時は `false` です。変更パーツによる絞り込みは画面だけの機能なので、APIでは必要な工程だけを `steps` に渡してください。
 - `clearCache: true` で、検査の開始時に高速検査のキャッシュを消去します。
@@ -161,6 +162,7 @@ setTimeout(() => URL.revokeObjectURL(url), 1000);
 | `mesh` | メッシュ構造 | A | `target` `material` |
 | `vertices` | 頂点の差と対称性 | A | `target` `targetB` `material` `useB` `toleranceMm` |
 | `lines` | 線の途切れ | A | `target` `targetB` `material` `mode` `light` `useB` `threshold` `roi` |
+| `vrmRules` `vrmSprings` `vrmClip` | [VRMの検査](#vrmの検査) | VRMのA | `config` |
 
 ### 項目の詳細
 
@@ -172,7 +174,7 @@ setTimeout(() => URL.revokeObjectURL(url), 1000);
 | `material` | 文字列 | 対象をマテリアル名の一部でさらに絞る。大文字と小文字は区別しない |
 | `view` | `{yaw?, pitch?, focus?, span?}` | 省略した値は現在のAの視点から補う |
 | `size` | 256〜800の整数 | 画像の一辺のピクセル数。既定値は512 |
-| `mode` | `color` `clay` `wire` `albedo` `grid` `mask` | 表示方法。既定値は `color` |
+| `mode` | `color` `clay` `wire` `albedo` `grid` `mask` `normal` `relief` | 表示方法。既定値は `color` |
 | `modes` | `mode` の配列 | `layers` 用。既定値は `color` `clay` `albedo` `grid` |
 | `light` | `normal` `bright` `weak` `left` `right` | 通常光、強光、弱光、左斜光、右斜光 |
 | `axis` | `x` `y` | 測定方向。既定値は `y` |
@@ -188,12 +190,191 @@ setTimeout(() => URL.revokeObjectURL(url), 1000);
 | `useB` | 真偽値 | `true` はBを使い、`false` は使わない。省略時は、参照画像との比較を除き、読み込み済みのBを使う |
 | `selfOnly` | 真偽値 | `collision` の対象を自己交差に絞る |
 
+### 法線マップを確かめる
+
+`modes` に次の2つを指定できます。法線マップの無い材質は、どちらもピンクになります。
+
+- `normal`: 法線マップの画像を、光を当てずにそのまま貼ります。貼り違い、継ぎ目、色のおかしい所を探します。
+- `relief`: 無地に、法線マップの凹凸だけを出します。
+
+`layers` でどちらかを使うと、材質ごとの法線マップの有無と、法線マップを外したときに変わる画素の割合も出ます。「通常表示」の割合が0に近いときは、ふだんの見た目では法線マップがほとんど効いていません。
+
+```json
+{ "kind": "layers", "label": "法線マップ", "modes": ["color", "normal", "relief"], "light": "left" }
+```
+
 ### 角度と座標
 
 - `yaw` は左右、`pitch` は上下の角度で、単位は度です。
 - `focus` と `span` は表示用の座標です。モデルは中央に寄せられ、高さが約2になるように拡大縮小されています。実寸ではありません。
 - 画面と同じ構図で検査するには、`getCamera` の戻り値を `view` に渡します。
 - `pointsA` と `pointsB` は、画像を正方形の余白付き画面に収めた後のピクセル座標です。元画像の座標とは異なる場合があります。
+
+## VRMの検査
+
+`.vrm` をAに開くと、次の3つの工程が使えます。どの工程も数だけを残し、絵は残しません。
+
+| `kind` | 調べること | 設定（`config`） |
+| --- | --- | --- |
+| `vrmRules` | 必須の骨、骨の親子、Tポーズ、表情、目線、揺れの束と当たりの参照、立ち姿で当たりの中に入っている骨、作者名、頂点と骨の割り当て | なくてもよい |
+| `vrmSprings` | 揺れの安定。元の形からのずれ、戻るまでの秒数、戻らない束 | なくてもよい |
+| `vrmClip` | 部品どうしの突き抜けと、見えてはいけない部品が見える点の数 | `parts` と `checks` が必要 |
+
+結果の最初の行に **判定**（合格・要確認・不合格）が出ます。`data.verdict` では `pass`・`warn`・`fail` です。判定は、設定に書いた基準に当てはめた結果です。採用を決めるものではありません。
+
+- `data.worst`: いちばん悪い条件、コマの番号、秒数
+- `data.conditions`: 条件ごとの結果。`vrmClip` では、調べ方ごとの内訳が `data.details` に入ります
+- `data.gpu`、`data.renderer`: 描画に使ったGPUと、three.js・three-vrmの版
+
+コマの番号は、読み込んでからの通し番号です。秒は、動きの始まりを0とします。
+
+### 数え方
+
+**条件ごとにファイルを読み込み直し、揺れを初期化（`reset`）せずに、読み込んだ直後から数えます。** 初期化してから見ると、開いた瞬間の崩れを見落とすためです。計算には、画面と同じthree-vrmを使います。
+
+設定を書かないときは、次の条件をすべて試します。
+
+| `groups` の名前 | 内容 |
+| --- | --- |
+| `open` | 開くだけ。30・60・120コマ/秒 |
+| `arms` | 腕を下ろす。すぐに下ろす場合と、1秒かける場合 |
+| `place` | 1コマで置き場所や向きを変える。開いてすぐと、途中 |
+| `walk` | 前後左右へ運ぶ、歩く |
+| `quick` | 急に回る、急に動く |
+| `pose` | お辞儀、座って立つ |
+| `scale` | 大きさを0.7・0.8・1.3・2倍にする |
+
+`"set": "full"` にすると、置き場所と向きの条件が63個増えます。`"groups": ["open", "place"]` のように絞ることもできます。
+
+標準の条件では、最初・急な動きの始まり・動き終わりの直後をすべてのコマで調べ、ほかは0.1秒ごと、落ち着いた後は0.5秒ごとに調べます。**間のコマだけで起きる短い突き抜けは、見逃すことがあります。** 毎コマ調べるには `"sample": {"every": 0, "tail": 0}` と書きます。自分で書いた条件は、動いている間をすべてのコマで調べます。
+
+### 突き抜けの設定を書く
+
+部品の名前や角度は、設定ファイルに書きます。次は、スカートの例です。
+
+```json
+{
+  "parts": {
+    "脚": { "bones": ["leftUpperLeg", "rightUpperLeg"] },
+    "スカート": { "material": "Skirt*" },
+    "中の布": { "mesh": "Inner" }
+  },
+  "checks": [
+    { "name": "脚の突き抜け", "type": "outside", "part": "脚", "cloth": "スカート" },
+    { "name": "脚とスカートの交わり", "type": "cross", "part": "脚", "other": "スカート" },
+    { "name": "中の布が見える", "type": "hidden", "part": "中の布" }
+  ],
+  "scales": [0.8, 1.3, 2]
+}
+```
+
+**部品（`parts`）** は、次の項目を組み合わせて選びます。1つの `{}` の中は「すべて当てはまる」、配列 `[{}, {}]` は「どれかに当てはまる」です。名前には `*` が使えます。
+
+| 項目 | 意味 |
+| --- | --- |
+| `mesh`、`material` | 形の名前、材質の名前 |
+| `primitive` | 形の中の、材質ごとの番号（0から） |
+| `bones`、`minWeight` | 骨の名前と、その骨に付いている強さ（既定は0.5以上）。`leftUpperLeg` のような人型の骨の名前も使える |
+| `box` | 立ち姿での範囲。`[[x, y, z], [x, y, z]]`、単位はm。限りを付けない所は `null` |
+| `vertices` | 点の番号。`[始まり, 数]` |
+| `part` | 区分け表（`layout`）の部品名 |
+| `except` | 除く部品。`parts` と同じ書き方 |
+
+区分け表は、1つの形にまとめた部品を見分けるための表です。`[形の名前, 材質ごとの番号, 部品名, 始まりの点, 点の数]` を並べます。
+
+**調べ方（`checks`）**
+
+| `type` | 数えるもの |
+| --- | --- |
+| `outside` | `part` の点が、`cloth` の外側の面より外へ出た数と深さ |
+| `inside` | `part` の点が、`cloth` の面より内側へ沈んだ数と深さ |
+| `inside` と `"outer": false` | 裏地のように、面が内側を向いた布から外へ出た数と深さ |
+| `cross` | `part` と `other` の面が交わっている辺の数。深さは、沈んだ点の最大 |
+| `hidden` | `part` の点が、まわりの目から見える数。目ごとに数えて合計する。目は8方向（`eyes`）で、`pitch` 度（既定は10度）上から見る。隠す相手を `behind` で絞れる |
+
+立ち姿ですでに出ている点・交わっている辺・見えている点は除きます。除いた数は、結果の「調べた数」と `data.targets` に出ます。半分を超えて除いたときは **要確認** になります。はじめから突き抜けている箇所は、`collision` で調べてください。
+
+調べていないのに合格にならないよう、次のときは検査を止めて理由を出します。
+
+- 部品の設定に書いた名前が、1つでもモデルに見つからない
+- 区分け表が、モデルの形と合わない
+- 除いた結果、調べる点が残らない。布に外を向いた面が無い
+- 骨の名前がまちがっている。点の位置が数でない値になった
+
+布が `rangeMm` より大きく離れると、`outside` と `inside` では突き抜けの有無が分かりません。そのようなコマがある条件は **要確認** になります。立ち姿ですでに `rangeMm` より離れているときも、同じ部品の組を調べる `cross` が無ければ **要確認** です。めくれを確かめるには、`hidden` もいっしょに使ってください。
+
+`outside` は深さを測れますが、一度に `rangeMm` より大きく突き抜けた点は数えられません。`rangeMm` を広げすぎると、裾の下に普通に見えている脚まで数えてしまいます。**見逃しを防ぐには、`cross` もいっしょに使ってください。** `cross` は面が本当に交わったかを調べるので、距離に関係なく見つけられます。ただし、布がすっかり返ると面は交わらなくなるため、`hidden` も必要です。
+
+| 項目 | 意味 | 既定値 |
+| --- | --- | --- |
+| `minMm` | これより浅い突き抜けは数えない | 0.5 |
+| `rangeMm` | 面からこれより離れた点は、別の場所にあるとみなす | 40 |
+| `outer` | 体の軸から見て外を向く面だけを相手にする | `outside`・`inside` は `true` |
+| `allow` | `{"points": 点の数, "seconds": 続いた秒数}` まで合格にする | どちらも0 |
+
+**ほかの項目**
+
+| 項目 | 意味 | 既定値 |
+| --- | --- | --- |
+| `armDeg`、`scales` | 腕を下ろす角度、試す大きさ | 75、`[0.7, 0.8, 1.3, 2]` |
+| `conditions` | 自分で書く条件。書くと標準の条件は試さない。両方試すときは `"set": "standard"` も書く。`groups` で絞っても、自分で書いた条件は必ず試す | なし |
+| `sample.everyFrameSeconds` | 急な動きの始まりと動き終わりの後に、毎コマ調べる秒数 | 0.1 |
+| `sample.every`、`sample.tail` | 動いている間と、落ち着いた後に調べる間隔（秒）。0なら毎コマ | 0.1、0.5 |
+| `spring.movingMm` | 最後の0.25秒にこれより動いていれば、揺れが止まらないとして要確認 | 5 |
+| `spring.returnSeconds` | これより戻るのが遅いと不合格 | 2 |
+| `spring.returnMm`、`returnRatio` | 戻ったとみなす近さ。mmと、束の長さに対する割合の大きいほう | 30、0.1 |
+| `spring.restRatio` | 落ち着いた形が、作ったときの形から束の長さのこの割合より離れていると要確認 | 0.5 |
+| `spring.ignore` | 調べない束や骨の名前 | なし |
+| `rules.insideMm`、`rules.poseDeg` | 当たりの中に入ってよい深さ、腕と脚の傾きの許し | 1、10 |
+| `workers` | 同時に使う計算の数（1〜6） | 4 |
+
+自分で書く条件の例です。`pose` は骨ごとの角度（度、x・y・zの順）、`root` は置き場所（m）と向き（度）、`t` は秒です。`pre` を書くと、その秒数だけ立ってから始めます。
+
+| 項目 | 意味 | 既定値 |
+| --- | --- | --- |
+| `fps`、`scale` | 1秒のコマ数、大きさ | 60、1 |
+| `settle` | 動き終わってから調べる秒数 | 3 |
+| `ease` | 前の時刻からのつなぎ方。`smooth`・`linear`・`step`（その時刻に切り替える） | `pose` は `smooth`、`root` は `linear` |
+| `hips` | `pose` の中に書く、腰の位置のずれ（m） | `[0, 0, 0]` |
+| `updateMatrix` | 置いた直後に行列を更新するアプリの動きをまねる | `false` |
+| `extended` | `false` にすると、板や内側の当たりを知らないアプリと同じ読み方をする | `true` |
+| `directBones` | 骨を直接動かすアプリの動きをまねる。`pose` とは同時に使えない | `false` |
+
+`pose` では、書いていない骨は立ち姿の角度（0度）になります。
+
+```json
+{
+  "conditions": [
+    { "name": "右を向く", "fps": 60, "pre": 1, "settle": 3, "root": [{ "t": 0 }, { "t": 0.2, "turn": 90 }] },
+    { "name": "片足を上げる", "pose": [{ "t": 0 }, { "t": 0.8, "bones": { "leftUpperLeg": [-60, 0, 0], "leftLowerLeg": [60, 0, 0] } }] }
+  ]
+}
+```
+
+### VRM 0.x
+
+0.xも開けますが、`vrmRules` で調べるのは、必須の骨・親子・Tポーズ・作者名・揺れの参照・頂点だけです。表情と目線の決まり、許諾の文書は調べません。揺れと突き抜けは、three-vrmが1.0に読み替えた結果で数えます。
+
+### コマンドで検査する
+
+`set.json` に工程を書き、`config` には設定ファイルの名前を書きます。場所は `set.json` から見た位置です。区分け表も、設定ファイルの中に `"layoutFile": "layout.json"` と書けます。ファイル名で書けるのはコマンドだけです。画面とJavaScriptでは、中身をそのまま書いてください。
+
+```json
+{
+  "name": "VRMの検査",
+  "steps": [
+    { "kind": "vrmRules" },
+    { "kind": "vrmSprings" },
+    { "kind": "vrmClip", "config": "clip.json" }
+  ]
+}
+```
+
+```powershell
+node scripts/prism-api.cjs .\target\release\prism-d.exe .\model.vrm --set .\set.json --out .\report.json
+```
+
+最後の行に、工程ごとの判定、いちばん悪い条件とコマ、GPUの名前が出ます。不合格でも、検査が最後まで動けば終了コードは0です。
 
 ## レポート
 
@@ -266,7 +447,7 @@ node scripts/prism-api.cjs <binary> <trial.glb> [old.glb] [--set <set.json> --ou
 node scripts/prism-api.cjs <binary> <trial.glb> [old.glb] --batch <batch.json>
 ```
 
-モデルには、GLBまたはFBXのファイルを明示します。最初がA、次がBです。
+モデルには、GLB・FBX・VRMのファイルを明示します。最初がA、次がBです。
 
 ### PowerShellで一括実行する
 

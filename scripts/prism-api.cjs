@@ -23,7 +23,7 @@ const METHODS = new Set([
   'compare', 'measureGap', 'checkCollision', 'inspect', 'exportReport'
 ]);
 const USAGE = [
-  '使い方: node scripts/prism-api.cjs <実行ファイル> <モデルA.glb|fbx> [モデルB.glb|fbx]',
+  '使い方: node scripts/prism-api.cjs <実行ファイル> <モデルA.glb|fbx|vrm> [モデルB.glb|fbx|vrm]',
   '        [--set <検査.json> --out <新規.zip|.html|.json> [--reference <画像.png|jpg>]]',
   '        [--batch <一括検査.json>]'
 ].join('\n');
@@ -226,8 +226,8 @@ async function partsAreReady(slots) {
 /** 専用の一時環境でモデルを開き、callback(page) の終了後に必ず後始末する。 */
 async function withSession(binary, fileA, fileB, callback) {
   const executable = await requireFile(binary, '実行ファイル');
-  const modelA = await requireFile(fileA, 'モデルA', ['.glb', '.fbx']);
-  const modelB = fileB ? await requireFile(fileB, 'モデルB', ['.glb', '.fbx']) : null;
+  const modelA = await requireFile(fileA, 'モデルA', ['.glb', '.fbx', '.vrm']);
+  const modelB = fileB ? await requireFile(fileB, 'モデルB', ['.glb', '.fbx', '.vrm']) : null;
 
   let fail;
   const failure = new Promise((_, reject) => {
@@ -442,11 +442,29 @@ async function readJson(file, label) {
   }
 }
 
+// config と layoutFile はファイル名でも書ける。場所は、それを書いたファイルから見た位置とする。
+async function inlineConfig(step, folder) {
+  let base = folder;
+  if (typeof step.config === 'string') {
+    const file = path.resolve(folder, step.config);
+    step.config = await readJson(file, `設定ファイル ${step.config} `);
+    base = path.dirname(file);
+  }
+  if (!isObject(step.config) || step.config.layoutFile === undefined) return;
+  const {layoutFile, ...config} = step.config;
+  if (typeof layoutFile !== 'string') throw usageError('layoutFile はファイル名で書いてください。');
+  step.config = {...config, layout: await readJson(path.resolve(base, layoutFile), `区分け表 ${layoutFile} `)};
+}
+
 async function readSet(file, reference, fast) {
   const params = await readJson(file, '検査セット');
   if (!isObject(params)) throw usageError('検査セットはJSONオブジェクトにしてください。');
   if (reference) params.reference = await readReference(reference);
   if (fast) params.fast = true;
+  if (Array.isArray(params.steps)) {
+    const folder = path.dirname(path.resolve(file));
+    for (const step of params.steps) if (isObject(step)) await inlineConfig(step, folder);
+  }
   return params;
 }
 
@@ -527,6 +545,19 @@ async function prepareBatch(options) {
 
 const seconds = ms => `${(ms / 1000).toFixed(2)}秒`;
 
+// VRM の工程の判定だけを、画像を運ばずに受け取る。
+async function readVerdicts(page, id) {
+  return page.evaluate(async id => {
+    const {report} = await window.PRISMD.getResults({id});
+    const judged = (report?.steps ?? []).filter(({data}) => data?.verdict);
+    if (!judged.length) return {};
+    const verdicts = judged.map(({step, data}) => ({
+      kind: step.kind, label: step.label, verdict: data.verdict, worst: data.worst ?? null
+    }));
+    return {verdicts, gpu: judged[0].data.gpu, renderer: judged[0].data.renderer};
+  }, id);
+}
+
 async function runBatch(page, {out, format, info, load}, label) {
   const params = await load();
   const started = performance.now();
@@ -542,7 +573,7 @@ async function runBatch(page, {out, format, info, load}, label) {
     `書き出し: ${seconds(received - ran)}`,
     `保存: ${seconds(written - received)}`
   ].join(' / '));
-  const result = {...info, reportId: id, mime: exported.mime, bytes: bytes.length};
+  const result = {...info, reportId: id, mime: exported.mime, bytes: bytes.length, ...await readVerdicts(page, id)};
   await writeLine(JSON.stringify({id: 'batch', ok: true, result}));
 }
 
